@@ -1,0 +1,5 @@
+{
+  "summary":  "Security audit summary and verification trace for Wordly covering server outbound URL validation, database access policy hardening, backup import sanitization, and persistence error handling.",
+  "updatedAt":  "2026-12-08T15:06:47.752249395Z",
+  "userFacing":  true
+}

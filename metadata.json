@@ -1,0 +1,8 @@
+{
+  "name": "Wordly",
+  "description": "Kişisel İngilizce kelime öğrenme, etiketleme ve aralıklı tekrar (flashcard) platformu.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

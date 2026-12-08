@@ -1,0 +1,782 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  HelpCircle,
+  Layers,
+  RefreshCw,
+  RotateCw,
+  Shuffle,
+  Volume2,
+  XCircle,
+} from 'lucide-react';
+import { useVocab } from '../../context/VocabContext';
+import type { FlashcardMode, ReviewRating, Word } from '../../types/vocab';
+import { formatNextReviewLabel, isWordDueToday } from '../../utils/srs';
+import { speakEnglish, stopSpeaking } from '../../utils/speech';
+import { useActiveSpeech } from '../../hooks/useActiveSpeech';
+
+interface SessionResultItem {
+  word: Word;
+  rating: ReviewRating;
+}
+
+function shuffleWords(list: Word[]): Word[] {
+  const arr = [...list];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+export const FlashcardsView: React.FC = () => {
+  const {
+    words,
+    categories,
+    tags,
+    flashcardLaunch,
+    clearFlashcardLaunch,
+    recordStudyRating,
+    setActiveView,
+  } = useVocab();
+  const activeSpeechText = useActiveSpeech();
+
+  const [mode, setMode] = useState<FlashcardMode>('due');
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string>(
+    () => categories[0]?.id || ''
+  );
+  const [selectedTagId, setSelectedTagId] = useState<string>(() => tags[0]?.id || '');
+
+  // Active study session state
+  const [deck, setDeck] = useState<Word[]>([]);
+  const [currentIndex, setCurrentIndex] = useState(0);
+  const [isFlipped, setIsFlipped] = useState(false);
+  const [isStudying, setIsStudying] = useState(false);
+  const [isFinished, setIsFinished] = useState(false);
+  const [isRatingBusy, setIsRatingBusy] = useState(false);
+  const [results, setResults] = useState<SessionResultItem[]>([]);
+
+  useEffect(() => {
+    if (categories.length > 0 && !categories.some((c) => c.id === selectedCategoryId)) {
+      setSelectedCategoryId(categories[0].id);
+    } else if (categories.length === 0 && selectedCategoryId !== '') {
+      setSelectedCategoryId('');
+    }
+  }, [categories, selectedCategoryId]);
+
+  useEffect(() => {
+    if (tags.length > 0 && !tags.some((t) => t.id === selectedTagId)) {
+      setSelectedTagId(tags[0].id);
+    } else if (tags.length === 0 && selectedTagId !== '') {
+      setSelectedTagId('');
+    }
+  }, [tags, selectedTagId]);
+
+  const categoryMap = useMemo(
+    () => new Map(categories.map((c) => [c.id, c.name])),
+    [categories]
+  );
+  const tagMap = useMemo(() => new Map(tags.map((t) => [t.id, t.name])), [tags]);
+
+  const buildDeckForMode = (
+    targetMode: FlashcardMode,
+    catId: string,
+    tId: string
+  ): Word[] => {
+    let list: Word[] = [];
+    if (targetMode === 'all') {
+      list = [...words];
+    } else if (targetMode === 'due') {
+      list = words.filter((w) => isWordDueToday(w));
+    } else if (targetMode === 'category') {
+      list = words.filter((w) => w.categoryId === catId);
+    } else if (targetMode === 'tag') {
+      list = words.filter((w) => w.tagIds.includes(tId));
+    } else if (targetMode === 'unlearned') {
+      list = words.filter((w) => w.status !== 'learned');
+    } else if (targetMode === 'hard') {
+      list = words.filter(
+        (w) => w.hardCount > 0 || w.unknownCount > 0 || w.status === 'learning'
+      );
+    } else if (targetMode === 'random') {
+      list = shuffleWords(words);
+    }
+    return list;
+  };
+
+  // Handle direct launches from Dashboard / Categories / Tags
+  useEffect(() => {
+    if (!flashcardLaunch) return;
+    const targetMode = flashcardLaunch.mode;
+    const catId = flashcardLaunch.categoryId || categories[0]?.id || '';
+    const tId = flashcardLaunch.tagId || tags[0]?.id || '';
+
+    setMode(targetMode);
+    if (flashcardLaunch.categoryId) setSelectedCategoryId(flashcardLaunch.categoryId);
+    if (flashcardLaunch.tagId) setSelectedTagId(flashcardLaunch.tagId);
+
+    if (flashcardLaunch.autoStart) {
+      const generated = buildDeckForMode(targetMode, catId, tId);
+      if (generated.length > 0) {
+        setDeck(generated);
+        setCurrentIndex(0);
+        setIsFlipped(false);
+        setResults([]);
+        setIsFinished(false);
+        setIsStudying(true);
+      }
+    }
+    clearFlashcardLaunch();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [flashcardLaunch]);
+
+  const previewDeck = useMemo(
+    () => buildDeckForMode(mode, selectedCategoryId, selectedTagId),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [mode, selectedCategoryId, selectedTagId, words]
+  );
+
+  const startSession = (customDeck?: Word[]) => {
+    const wordLookup = new Map(words.map((w) => [w.id, w]));
+    const source = customDeck
+      ? customDeck
+          .map((item) => wordLookup.get(item.id) || item)
+          .filter((w) => wordLookup.has(w.id))
+      : previewDeck;
+    if (source.length === 0) return;
+    setDeck(mode === 'random' && !customDeck ? shuffleWords(source) : source);
+    setCurrentIndex(0);
+    setIsFlipped(false);
+    setResults([]);
+    setIsFinished(false);
+    setIsRatingBusy(false);
+    setIsStudying(true);
+  };
+
+  const endSession = () => {
+    stopSpeaking();
+    setIsStudying(false);
+    setIsFinished(true);
+  };
+
+  const resetToSetup = () => {
+    stopSpeaking();
+    setIsStudying(false);
+    setIsFinished(false);
+    setResults([]);
+    setCurrentIndex(0);
+    setIsFlipped(false);
+    setIsRatingBusy(false);
+  };
+
+  const currentCard = deck[currentIndex];
+
+  const handleRateCard = async (rating: ReviewRating) => {
+    if (!currentCard || isRatingBusy) return;
+    setIsRatingBusy(true);
+    stopSpeaking();
+    try {
+      const updated = await recordStudyRating(currentCard.id, rating);
+      const recordedWord = updated || currentCard;
+
+      setResults((prev) => {
+        const filtered = prev.filter((item) => item.word.id !== recordedWord.id);
+        return [...filtered, { word: recordedWord, rating }];
+      });
+
+      if (currentIndex + 1 < deck.length) {
+        setIsFlipped(false);
+        setCurrentIndex((idx) => idx + 1);
+      } else {
+        setIsStudying(false);
+        setIsFinished(true);
+      }
+    } finally {
+      setIsRatingBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    return () => stopSpeaking();
+  }, []);
+
+  // Keyboard shortcuts during study
+  useEffect(() => {
+    if (!isStudying) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
+        return;
+      }
+      if (e.code === 'Space') {
+        e.preventDefault();
+        setIsFlipped((f) => !f);
+      } else if (e.key === 'ArrowRight' && currentIndex + 1 < deck.length) {
+        stopSpeaking();
+        setIsFlipped(false);
+        setCurrentIndex((i) => i + 1);
+      } else if (e.key === 'ArrowLeft' && currentIndex > 0) {
+        stopSpeaking();
+        setIsFlipped(false);
+        setCurrentIndex((i) => i - 1);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isStudying, currentIndex, deck.length]);
+
+  const summaryStats = useMemo(() => {
+    const known = results.filter((r) => r.rating === 'known');
+    const hard = results.filter((r) => r.rating === 'hard');
+    const unknown = results.filter((r) => r.rating === 'unknown');
+    const total = results.length;
+    const successRate = total > 0 ? Math.round((known.length / total) * 100) : 0;
+    return { known, hard, unknown, total, successRate };
+  }, [results]);
+
+  // ---------- 1. SESSION SUMMARY VIEW ----------
+  if (isFinished) {
+    const retryDifficult = [...summaryStats.unknown, ...summaryStats.hard].map((i) => i.word);
+
+    return (
+      <div className="max-w-2xl mx-auto space-y-6">
+        <div className="rounded-2xl bg-white border border-[#E3ECF8] p-6 sm:p-8 text-center shadow-[0_1px_3px_rgba(23,67,165,0.07)]">
+          <div className="w-14 h-14 rounded-2xl bg-[#EAF1FF] text-[#1D5CE5] flex items-center justify-center mx-auto">
+            <CheckCircle2 className="w-7 h-7" />
+          </div>
+
+          <h1 className="font-display text-2xl font-bold text-[#0F172A] mt-4">
+            Çalışma Tamamlandı
+          </h1>
+          <p className="text-sm text-[#475569] mt-1 tabular-nums">
+            Toplam {summaryStats.total} kart değerlendirildi · Başarı oranı %{summaryStats.successRate}
+          </p>
+
+          <div className="mt-6 grid grid-cols-3 gap-3 text-left">
+            <div className="rounded-xl bg-[#F0FDF4] border border-[#DCFCE7] p-3.5">
+              <p className="text-xs font-medium text-[#15803D]">Biliyorum</p>
+              <p className="mt-1 font-mono text-2xl font-bold text-[#16A34A] tabular-nums">
+                {summaryStats.known.length}
+              </p>
+            </div>
+            <div className="rounded-xl bg-[#FFFBEB] border border-[#FEF3C7] p-3.5">
+              <p className="text-xs font-medium text-[#B45309]">Zorlandım</p>
+              <p className="mt-1 font-mono text-2xl font-bold text-[#D97706] tabular-nums">
+                {summaryStats.hard.length}
+              </p>
+            </div>
+            <div className="rounded-xl bg-[#FFF1F2] border border-[#FFE4E6] p-3.5">
+              <p className="text-xs font-medium text-[#BE123C]">Bilmiyorum</p>
+              <p className="mt-1 font-mono text-2xl font-bold text-[#E11D48] tabular-nums">
+                {summaryStats.unknown.length}
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-6 flex flex-col sm:flex-row items-center justify-center gap-3">
+            {retryDifficult.length > 0 && (
+              <button
+                type="button"
+                onClick={() => startSession(retryDifficult)}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl bg-[#1D5CE5] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#1446B8] min-h-[44px]"
+              >
+                <RefreshCw className="w-4 h-4" />
+                <span>Zorlandıklarımla Devam Et ({retryDifficult.length})</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => startSession(deck)}
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl border border-[#E3ECF8] bg-white px-4 py-2.5 text-sm font-semibold text-[#0F172A] hover:bg-[#F5F8FD] min-h-[44px]"
+            >
+              <span>Tekrar Çalış</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={resetToSetup}
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl border border-[#E3ECF8] bg-white px-4 py-2.5 text-sm font-medium text-[#475569] hover:text-[#0F172A] min-h-[44px]"
+            >
+              <span>Mod Seçimine Dön</span>
+            </button>
+          </div>
+        </div>
+
+        {results.length > 0 && (
+          <div className="rounded-2xl bg-white border border-[#E3ECF8] overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-[#E3ECF8]">
+              <h2 className="text-sm font-semibold text-[#0F172A]">Değerlendirilen Kelimeler</h2>
+            </div>
+            <div className="divide-y divide-[#E6EEF9]">
+              {results.map(({ word, rating }) => (
+                <div
+                  key={word.id}
+                  className="px-5 py-3 flex items-center justify-between gap-3 text-sm"
+                >
+                  <div className="min-w-0">
+                    <span className="font-semibold text-[#0F172A]">{word.english}</span>
+                    <span className="mx-2 text-[#CBD2D9]">·</span>
+                    <span className="text-[#475569]">{word.turkish}</span>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <span
+                      className={`text-xs font-semibold ${
+                        rating === 'known'
+                          ? 'text-[#16A34A]'
+                          : rating === 'hard'
+                            ? 'text-[#D97706]'
+                            : 'text-[#E11D48]'
+                      }`}
+                    >
+                      {rating === 'known'
+                        ? 'Biliyorum'
+                        : rating === 'hard'
+                          ? 'Zorlandım'
+                          : 'Bilmiyorum'}
+                    </span>
+                    <p className="text-[11px] font-mono text-[#64748B] tabular-nums">
+                      {formatNextReviewLabel(word)}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // ---------- 2. ACTIVE STUDY STAGE ----------
+  if (isStudying && currentCard) {
+    const progressPct = Math.round(((currentIndex + 1) / deck.length) * 100);
+    const catName = currentCard.categoryId ? categoryMap.get(currentCard.categoryId) : null;
+    const tagNames = currentCard.tagIds
+      .map((id) => tagMap.get(id))
+      .filter((n): n is string => Boolean(n));
+
+    return (
+      <div className="max-w-2xl mx-auto space-y-5">
+        {/* Session Top Header */}
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <p className="font-mono text-sm font-semibold text-[#0F172A] tabular-nums">
+              Kart {currentIndex + 1} / {deck.length}
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={endSession}
+            className="rounded-xl border border-[#E3ECF8] bg-white px-3.5 py-2 text-xs font-semibold text-[#475569] hover:text-[#0F172A] hover:bg-[#EEF3FB] min-h-[40px]"
+          >
+            Çalışmayı Bitir
+          </button>
+        </div>
+
+        {/* Progress Bar */}
+        <div className="w-full h-2 rounded-full bg-[#E3ECF8] overflow-hidden">
+          <div
+            className="h-full rounded-full bg-[#1D5CE5] transition-all duration-300"
+            style={{ width: `${progressPct}%` }}
+          />
+        </div>
+
+        {/* 3D Flip Card */}
+        <div className="perspective-1200">
+          <div
+            onClick={() => setIsFlipped((f) => !f)}
+            role="button"
+            tabIndex={0}
+            aria-label={isFlipped ? 'Kartın ön yüzünü göster' : 'Kartı çevir ve anlamını gör'}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                setIsFlipped((f) => !f);
+              }
+            }}
+            className={`relative w-full min-h-[290px] sm:min-h-[360px] cursor-pointer transition-transform duration-500 transform-style-3d ${
+              isFlipped ? 'rotate-y-180' : ''
+            }`}
+          >
+            {/* FRONT FACE */}
+            <div
+              aria-hidden={isFlipped}
+              className={`absolute inset-0 backface-hidden rounded-3xl bg-white border border-[#E3ECF8] shadow-[0_6px_24px_rgba(23,67,165,0.09)] p-6 sm:p-8 flex flex-col justify-between overflow-y-auto ${
+                isFlipped ? 'pointer-events-none' : 'pointer-events-auto'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 text-xs text-[#475569]">
+                <div className="truncate">
+                  {currentCard.wordType !== 'Other' && <span>{currentCard.wordType}</span>}
+                  {catName && (
+                    <>
+                      {currentCard.wordType !== 'Other' && <span className="mx-1.5">·</span>}
+                      <span>{catName}</span>
+                    </>
+                  )}
+                  {tagNames.length > 0 && (
+                    <>
+                      {(currentCard.wordType !== 'Other' || catName) && (
+                        <span className="mx-1.5">·</span>
+                      )}
+                      <span>{tagNames.map((t) => `#${t}`).join(' ')}</span>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              <div className="text-center py-4 space-y-5">
+                <div className="inline-flex flex-wrap items-center justify-center gap-3 max-w-full">
+                  <h2 className="font-display text-3xl sm:text-5xl font-bold tracking-tight text-[#0F172A] break-words [overflow-wrap:anywhere] max-w-full">
+                    {currentCard.english}
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void speakEnglish(currentCard.english, { mode: 'word' });
+                    }}
+                    aria-label="Kelimeyi dinle"
+                    title="Kelimeyi dinle"
+                    className={`min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl transition-colors shrink-0 ${
+                      activeSpeechText === currentCard.english.replace(/\s+/g, ' ').trim()
+                        ? 'bg-[#1D5CE5] text-white'
+                        : 'bg-[#F5F8FD] border border-[#E3ECF8] text-[#1D5CE5] hover:bg-[#EAF1FF]'
+                    }`}
+                  >
+                    <Volume2 className="w-5 h-5" />
+                  </button>
+                </div>
+
+                {currentCard.exampleEn && (
+                  <div className="mx-auto max-w-lg rounded-2xl bg-[#F5F8FD] border border-[#E6EEF9] px-4 py-3 flex items-center justify-between gap-3 text-left">
+                    <p className="text-sm sm:text-base text-[#323F4B] leading-relaxed flex-1 break-words [overflow-wrap:anywhere]">
+                      &ldquo;{currentCard.exampleEn}&rdquo;
+                    </p>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void speakEnglish(currentCard.exampleEn, { mode: 'sentence' });
+                      }}
+                      aria-label="Cümleyi dinle"
+                      title="Cümleyi dinle"
+                      className={`min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl transition-colors shrink-0 ${
+                        activeSpeechText === currentCard.exampleEn.replace(/\s+/g, ' ').trim()
+                          ? 'bg-[#1D5CE5] text-white'
+                          : 'bg-white border border-[#E3ECF8] text-[#1D5CE5] hover:bg-[#EAF1FF]'
+                      }`}
+                    >
+                      <Volume2 className="w-5 h-5" />
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className="text-center text-xs font-medium text-[#64748B]">
+                Anlamını düşün · Çevirmek için karta dokun
+              </div>
+            </div>
+
+            {/* BACK FACE */}
+            <div
+              aria-hidden={!isFlipped}
+              className={`absolute inset-0 backface-hidden rotate-y-180 rounded-3xl bg-white border border-[#1D5CE5]/30 shadow-[0_6px_24px_rgba(29,92,229,0.09)] p-6 sm:p-8 flex flex-col justify-between overflow-y-auto ${
+                isFlipped ? 'pointer-events-auto' : 'pointer-events-none'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 text-xs text-[#475569]">
+                <span className="font-semibold text-[#1446B8] break-words [overflow-wrap:anywhere]">{currentCard.english}</span>
+              </div>
+
+              <div className="py-4 space-y-4 text-center">
+                <div>
+                  <p className="text-xs font-medium text-[#64748B]">Türkçe Anlamı</p>
+                  <h3 className="font-display text-2xl sm:text-3xl font-bold text-[#0F172A] mt-1 break-words [overflow-wrap:anywhere]">
+                    {currentCard.turkish}
+                  </h3>
+                </div>
+
+                {currentCard.exampleTr && (
+                  <div className="mx-auto max-w-lg rounded-2xl bg-[#F5F8FD] border border-[#E6EEF9] p-4 text-center">
+                    <p className="text-xs font-medium text-[#64748B] mb-1">Cümlenin Türkçe Anlamı</p>
+                    <p className="text-sm sm:text-base text-[#0F172A] leading-relaxed break-words [overflow-wrap:anywhere]">
+                      {currentCard.exampleTr}
+                    </p>
+                  </div>
+                )}
+
+                {currentCard.note && (
+                  <p className="text-xs text-[#475569] text-left px-1 break-words [overflow-wrap:anywhere]">
+                    <span className="font-semibold text-[#0F172A]">Not:</span> {currentCard.note}
+                  </p>
+                )}
+              </div>
+
+              <div className="text-center text-xs text-[#64748B]">
+                Aşağıdan bilme durumunu seç
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Assessment Buttons (Active once flipped, or prompt to flip) */}
+        {isFlipped ? (
+          <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
+            <button
+              type="button"
+              disabled={isRatingBusy}
+              onClick={() => void handleRateCard('unknown')}
+              className="flex flex-col sm:flex-row items-center justify-center gap-1.5 rounded-2xl border border-[#FECDD3] bg-[#FFF1F2] px-3 py-3 text-xs sm:text-sm font-semibold text-[#BE123C] hover:bg-[#FFE4E6] disabled:opacity-60 transition-colors min-h-[52px]"
+            >
+              <XCircle className="w-4 h-4 shrink-0" />
+              <span>Bilmiyorum</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={isRatingBusy}
+              onClick={() => void handleRateCard('hard')}
+              className="flex flex-col sm:flex-row items-center justify-center gap-1.5 rounded-2xl border border-[#FDE68A] bg-[#FFFBEB] px-3 py-3 text-xs sm:text-sm font-semibold text-[#B45309] hover:bg-[#FEF3C7] disabled:opacity-60 transition-colors min-h-[52px]"
+            >
+              <HelpCircle className="w-4 h-4 shrink-0" />
+              <span>Zorlandım</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={isRatingBusy}
+              onClick={() => void handleRateCard('known')}
+              className="flex flex-col sm:flex-row items-center justify-center gap-1.5 rounded-2xl border border-[#A7F3D0] bg-[#ECFDF5] px-3 py-3 text-xs sm:text-sm font-semibold text-[#047857] hover:bg-[#D1FAE5] disabled:opacity-60 transition-colors min-h-[52px]"
+            >
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>Biliyorum</span>
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setIsFlipped(true)}
+            className="w-full inline-flex items-center justify-center gap-2 rounded-2xl bg-[#1D5CE5] px-5 py-3.5 text-sm font-semibold text-white hover:bg-[#1446B8] transition-colors min-h-[52px]"
+          >
+            <RotateCw className="w-4 h-4" />
+            <span>Kartı Çevir</span>
+          </button>
+        )}
+
+        {/* Prev / Next Navigation */}
+        <div className="flex items-center justify-between gap-3 pt-1">
+          <button
+            type="button"
+            disabled={currentIndex === 0}
+            onClick={() => {
+              stopSpeaking();
+              setIsFlipped(false);
+              setCurrentIndex((i) => Math.max(0, i - 1));
+            }}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#E3ECF8] bg-white px-4 py-2.5 text-xs font-semibold text-[#0F172A] hover:bg-[#F5F8FD] disabled:opacity-40 min-h-[44px]"
+          >
+            <ChevronLeft className="w-4 h-4" />
+            <span>Önceki Kart</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setIsFlipped((f) => !f)}
+            className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-medium text-[#475569] hover:text-[#0F172A] min-h-[44px]"
+          >
+            <RotateCw className="w-3.5 h-3.5" />
+            <span>Çevir</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={currentIndex + 1 >= deck.length}
+            onClick={() => {
+              stopSpeaking();
+              setIsFlipped(false);
+              setCurrentIndex((i) => Math.min(deck.length - 1, i + 1));
+            }}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#E3ECF8] bg-white px-4 py-2.5 text-xs font-semibold text-[#0F172A] hover:bg-[#F5F8FD] disabled:opacity-40 min-h-[44px]"
+          >
+            <span>Sonraki Kart</span>
+            <ChevronRight className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // ---------- 3. STUDY MODE SETUP SCREEN ----------
+  const modeOptions: {
+    id: FlashcardMode;
+    title: string;
+    desc: string;
+    count: number;
+  }[] = [
+    {
+      id: 'due',
+      title: 'Bugün Tekrar Edilecekler',
+      desc: 'Aralıklı tekrar zamanına göre bugün çalışman gereken kelimeler.',
+      count: words.filter((w) => isWordDueToday(w)).length,
+    },
+    {
+      id: 'all',
+      title: 'Tüm Kelimeler',
+      desc: 'Defterindeki bütün kelimeleri baştan sona tekrar et.',
+      count: words.length,
+    },
+    {
+      id: 'unlearned',
+      title: 'Öğrenilmeyen Kelimeler',
+      desc: 'Yalnızca Yeni ve Öğreniliyor durumundaki kelimeler.',
+      count: words.filter((w) => w.status !== 'learned').length,
+    },
+    {
+      id: 'hard',
+      title: 'Zorlandığım Kelimeler',
+      desc: 'Daha önce Zorlandım veya Bilmiyorum olarak işaretlediğin kelimeler.',
+      count: words.filter(
+        (w) => w.hardCount > 0 || w.unknownCount > 0 || w.status === 'learning'
+      ).length,
+    },
+    {
+      id: 'category',
+      title: 'Belirli Bir Kategori',
+      desc: 'Seçtiğin tek bir kategorideki kelimelerle odaklan.',
+      count: words.filter((w) => w.categoryId === selectedCategoryId).length,
+    },
+    {
+      id: 'tag',
+      title: 'Belirli Bir Etiket',
+      desc: 'Seçtiğin etikete sahip kelimeleri çalış.',
+      count: words.filter((w) => w.tagIds.includes(selectedTagId)).length,
+    },
+    {
+      id: 'random',
+      title: 'Rastgele Karışık',
+      desc: 'Tüm kelimeleri her seferinde rastgele sırada getir.',
+      count: words.length,
+    },
+  ];
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#0F172A]">
+          Flashcard Çalışma Modu
+        </h1>
+        <p className="text-sm text-[#475569] mt-1">
+          Çalışmak istediğin kelime setini seç; kartları çevirerek aralıklı tekrar sistemini güncelle.
+        </p>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+        {modeOptions.map((opt) => {
+          const active = mode === opt.id;
+          return (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => setMode(opt.id)}
+              className={`text-left rounded-2xl p-4 border transition-colors flex flex-col justify-between gap-3 ${
+                active
+                  ? 'bg-[#EAF1FF] border-[#1D5CE5]'
+                  : 'bg-white border-[#E3ECF8] hover:border-[#1D5CE5]/40'
+              }`}
+            >
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-sm font-semibold text-[#0F172A]">{opt.title}</h2>
+                  <span className="font-mono text-xs font-semibold text-[#1446B8] tabular-nums">
+                    {opt.count} kart
+                  </span>
+                </div>
+                <p className="mt-1.5 text-xs text-[#475569] leading-relaxed">{opt.desc}</p>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Category or Tag Selector when needed */}
+      {mode === 'category' && (
+        <div className="rounded-2xl bg-white border border-[#E3ECF8] p-4 max-w-md">
+          <label htmlFor="flashcard-category-select" className="block text-xs font-semibold text-[#0F172A] mb-1.5">
+            Kategori Seç
+          </label>
+          <select
+            id="flashcard-category-select"
+            value={selectedCategoryId}
+            onChange={(e) => setSelectedCategoryId(e.target.value)}
+            className="w-full rounded-xl border border-[#E3ECF8] bg-[#F5F8FD] px-3 py-2.5 text-sm text-[#0F172A] focus:outline-none focus:border-[#1D5CE5] min-h-[44px]"
+          >
+            {categories.length === 0 && <option value="">Kategori bulunamadı</option>}
+            {categories.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+
+      {mode === 'tag' && (
+        <div className="rounded-2xl bg-white border border-[#E3ECF8] p-4 max-w-md">
+          <label htmlFor="flashcard-tag-select" className="block text-xs font-semibold text-[#0F172A] mb-1.5">
+            Etiket Seç
+          </label>
+          <select
+            id="flashcard-tag-select"
+            value={selectedTagId}
+            onChange={(e) => setSelectedTagId(e.target.value)}
+            className="w-full rounded-xl border border-[#E3ECF8] bg-[#F5F8FD] px-3 py-2.5 text-sm text-[#0F172A] focus:outline-none focus:border-[#1D5CE5] min-h-[44px]"
+          >
+            {tags.length === 0 && <option value="">Etiket bulunamadı</option>}
+            {tags.map((t) => (
+              <option key={t.id} value={t.id}>
+                #{t.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+
+      {/* Launch Action */}
+      <div className="rounded-2xl bg-white border border-[#E3ECF8] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <p className="text-sm font-semibold text-[#0F172A] tabular-nums">
+            Seçili destede {previewDeck.length} kart hazır
+          </p>
+          <p className="text-xs text-[#475569] mt-0.5">
+            {previewDeck.length === 0
+              ? 'Bu filtreye uygun kelime bulunamadı. Başka bir mod seçebilirsin.'
+              : 'Kartların ön yüzünde İngilizce kelime, arka yüzünde anlam ve örnek cümle yer alır.'}
+          </p>
+        </div>
+
+        {previewDeck.length > 0 ? (
+          <button
+            type="button"
+            onClick={() => startSession()}
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#1D5CE5] px-6 py-3 text-sm font-semibold text-white hover:bg-[#1446B8] transition-colors min-h-[48px] whitespace-nowrap"
+          >
+            {mode === 'random' ? <Shuffle className="w-4 h-4" /> : <Layers className="w-4 h-4" />}
+            <span>Çalışmayı Başlat</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setActiveView('words')}
+            className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#E3ECF8] bg-white px-5 py-3 text-sm font-semibold text-[#0F172A] hover:bg-[#F5F8FD] min-h-[48px]"
+          >
+            Kelime Defterine Git
+          </button>
+        )}
+      </div>
+    </div>
+  );
+};
