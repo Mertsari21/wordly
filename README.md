@@ -1,20 +1,49 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+🌍 Wordly – İngilizce Kelime Öğrenme Uygulaması
 
-# Run and deploy your AI Studio app
+Wordly, İngilizce kelime öğrenme sürecini daha kolay, düzenli ve verimli hâle getirmek amacıyla geliştirilmiş bir web uygulamasıdır.
 
-This contains everything you need to run your app locally.
+Kullanıcıların yeni İngilizce kelimeler öğrenmesini, öğrendikleri kelimeleri kaydetmesini ve kelime dağarcığını zaman içerisinde geliştirmesini hedefler.
 
-View your app in AI Studio: https://ai.studio/apps/b391a60b-9c79-41d8-a582-3b3f57c471f5
+✨ Özellikler
 
-## Run Locally
+Kelime Yönetimi: Yeni İngilizce kelimeler ekleme, düzenleme ve silme.
 
-**Prerequisites:**  Node.js
+Kelime Takibi: Öğrenilen kelimeleri kişisel bir kelime listesinde saklama.
 
+Türkçe Anlamlar: İngilizce kelimelerin Türkçe karşılıklarını görüntüleme.
 
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+Telaffuz: Kelimelerin sesli telaffuzlarını dinleme.
+
+Kullanıcı Hesabı: E-posta ve şifre ile kayıt olma ve giriş yapma.
+
+Veri Saklama: Supabase üzerinden kullanıcı verilerini saklama.
+
+Kişisel Kullanım: Kullanıcıların kendi kelime listelerini yönetebilmesi.
+
+Responsive Tasarım: Farklı ekran boyutlarında kullanılabilen arayüz.
+
+🛠️ Kullanılan Teknolojiler
+
+React
+
+TypeScript
+
+Vite
+
+Tailwind CSS
+
+Supabase
+
+Vercel
+
+🤖 Geliştirme Süreci
+
+Wordly geliştirilirken yapay zekâ destekli araçlardan yararlanılmıştır. Google AI Studio ve diğer yapay zekâ araçları; kod geliştirme, arayüz tasarımı, hata ayıklama ve proje iyileştirme süreçlerinde yardımcı olarak kullanılmıştır.
+
+Yapay zekâ desteğiyle oluşturulan kodlar proje ihtiyaçlarına göre düzenlenmiş, test edilmiş ve geliştirme sürecinde değerlendirilmiştir.
+
+🌐 Canlı Uygulama
+
+Wordly'yi Ziyaret Et link:https://wordly-ebon.vercel.app
+
+Wordly, İngilizce öğrenme sürecimi desteklemek ve kendi ihtiyaçlarıma yönelik bir uygulama geliştirmek amacıyla oluşturduğum kişisel bir projedir.
