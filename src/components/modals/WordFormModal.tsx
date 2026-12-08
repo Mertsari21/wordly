@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Check, Plus, X } from 'lucide-react';
 import { useVocab } from '../../context/VocabContext';
 import { PALETTE_SWATCHES, WORD_TYPES, type WordType } from '../../types/vocab';
@@ -33,6 +33,10 @@ export const WordFormModal: React.FC = () => {
   const [quickTagName, setQuickTagName] = useState('');
   const [isCreatingTag, setIsCreatingTag] = useState(false);
 
+  const overlayRef = useRef<HTMLDivElement>(null);
+  const formScrollRef = useRef<HTMLDivElement>(null);
+  const englishInputRef = useRef<HTMLInputElement>(null);
+
   useEffect(() => {
     if (!isWordModalOpen) return;
     setError(null);
@@ -58,7 +62,127 @@ export const WordFormModal: React.FC = () => {
       setExampleTr('');
       setNote('');
     }
+
+    const frameId = requestAnimationFrame(() => {
+      if (formScrollRef.current) {
+        formScrollRef.current.scrollTop = 0;
+      }
+      if (typeof window !== 'undefined' && window.matchMedia('(pointer: fine)').matches) {
+        englishInputRef.current?.focus({ preventScroll: true });
+      }
+    });
+
+    return () => cancelAnimationFrame(frameId);
   }, [isWordModalOpen, editingWord, wordModalPrefill]);
+
+  // Lock background page scroll while modal is open to prevent iOS/mobile scroll chaining & jump
+  useEffect(() => {
+    if (!isWordModalOpen) return;
+
+    const scrollY = window.scrollY;
+    const html = document.documentElement;
+    const body = document.body;
+
+    const prevHtmlOverflow = html.style.overflow;
+    const prevBodyOverflow = body.style.overflow;
+    const prevBodyPosition = body.style.position;
+    const prevBodyTop = body.style.top;
+    const prevBodyLeft = body.style.left;
+    const prevBodyRight = body.style.right;
+    const prevBodyWidth = body.style.width;
+
+    html.style.overflow = 'hidden';
+    body.style.overflow = 'hidden';
+    body.style.position = 'fixed';
+    body.style.top = `-${scrollY}px`;
+    body.style.left = '0';
+    body.style.right = '0';
+    body.style.width = '100%';
+
+    return () => {
+      html.style.overflow = prevHtmlOverflow;
+      body.style.overflow = prevBodyOverflow;
+      body.style.position = prevBodyPosition;
+      body.style.top = prevBodyTop;
+      body.style.left = prevBodyLeft;
+      body.style.right = prevBodyRight;
+      body.style.width = prevBodyWidth;
+      window.scrollTo(0, scrollY);
+    };
+  }, [isWordModalOpen]);
+
+  // Keep modal fitted strictly inside visualViewport when mobile virtual keyboard opens/closes
+  useEffect(() => {
+    if (!isWordModalOpen) return;
+
+    const overlay = overlayRef.current;
+    const vv = window.visualViewport;
+    if (!overlay || !vv) return;
+
+    let rafId = 0;
+    let lastHeight = vv.height;
+
+    const ensureFocusedFieldVisible = () => {
+      const container = formScrollRef.current;
+      const active = document.activeElement as HTMLElement | null;
+      if (!container || !active || !container.contains(active)) return;
+
+      const cRect = container.getBoundingClientRect();
+      const aRect = active.getBoundingClientRect();
+      if (aRect.bottom > cRect.bottom - 12) {
+        container.scrollTop += aRect.bottom - cRect.bottom + 12;
+      } else if (aRect.top < cRect.top + 12) {
+        container.scrollTop -= cRect.top + 12 - aRect.top;
+      }
+    };
+
+    const syncViewport = () => {
+      cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        const isMobileOrKeyboard =
+          window.innerWidth < 640 || vv.height < window.innerHeight - 80;
+
+        if (isMobileOrKeyboard) {
+          overlay.style.top = `${vv.offsetTop}px`;
+          overlay.style.left = `${vv.offsetLeft}px`;
+          overlay.style.width = `${vv.width}px`;
+          overlay.style.height = `${vv.height}px`;
+          overlay.style.bottom = 'auto';
+          overlay.style.right = 'auto';
+        } else {
+          overlay.style.top = '';
+          overlay.style.left = '';
+          overlay.style.width = '';
+          overlay.style.height = '';
+          overlay.style.bottom = '';
+          overlay.style.right = '';
+        }
+
+        if (vv.height < lastHeight - 40) {
+          ensureFocusedFieldVisible();
+        }
+        lastHeight = vv.height;
+      });
+    };
+
+    syncViewport();
+    vv.addEventListener('resize', syncViewport);
+    vv.addEventListener('scroll', syncViewport);
+    window.addEventListener('resize', syncViewport);
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      vv.removeEventListener('resize', syncViewport);
+      vv.removeEventListener('scroll', syncViewport);
+      window.removeEventListener('resize', syncViewport);
+      overlay.style.top = '';
+      overlay.style.left = '';
+      overlay.style.width = '';
+      overlay.style.height = '';
+      overlay.style.bottom = '';
+      overlay.style.right = '';
+    };
+  }, [isWordModalOpen]);
 
   useEffect(() => {
     if (!isWordModalOpen) return;
@@ -114,10 +238,12 @@ export const WordFormModal: React.FC = () => {
 
     if (!cleanEnglish) {
       setError('Lütfen İngilizce kelimeyi girin.');
+      formScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
     if (!cleanTurkish) {
       setError('Lütfen Türkçe anlamını girin.');
+      formScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
 
@@ -128,6 +254,7 @@ export const WordFormModal: React.FC = () => {
     );
     if (duplicate) {
       setError(`"${duplicate.english}" kelimesi defterinde zaten bulunuyor.`);
+      formScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
 
@@ -161,20 +288,23 @@ export const WordFormModal: React.FC = () => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#0F172A]/45 backdrop-blur-xs sm:p-4">
+    <div
+      ref={overlayRef}
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#0F172A]/45 backdrop-blur-xs sm:p-4 overscroll-none"
+    >
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="word-modal-title"
-        className="w-full sm:max-w-lg max-h-[92vh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-white border border-[#E3ECF8] shadow-2xl overflow-hidden"
+        className="w-full sm:max-w-lg max-h-[94%] sm:max-h-[90dvh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-white border border-[#E3ECF8] shadow-2xl overflow-hidden"
       >
         {/* Sheet Drag Handle on Mobile */}
-        <div className="sm:hidden pt-3 pb-1 flex justify-center">
+        <div className="sm:hidden pt-3 pb-1 flex justify-center shrink-0">
           <div className="w-10 h-1.5 rounded-full bg-[#D8D4C9]" />
         </div>
 
         {/* Header */}
-        <div className="flex items-center justify-between px-5 sm:px-6 py-4 border-b border-[#E3ECF8]">
+        <div className="flex items-center justify-between px-5 sm:px-6 py-3.5 sm:py-4 border-b border-[#E3ECF8] shrink-0">
           <div>
             <h2 id="word-modal-title" className="text-lg font-semibold text-[#0F172A]">
               {editingWord ? 'Kelimeyi Düzenle' : 'Yeni Kelime Ekle'}
@@ -191,33 +321,37 @@ export const WordFormModal: React.FC = () => {
           </button>
         </div>
 
-        {/* Body */}
-        <form onSubmit={handleSubmit} noValidate className="flex-1 overflow-y-auto px-5 sm:px-6 py-5 space-y-4">
-          {error && (
-            <div
-              role="alert"
-              className="rounded-xl border border-[#FECDD3] bg-[#FFF1F2] px-4 py-3 text-sm text-[#BE123C]"
-            >
-              {error}
-            </div>
-          )}
+        {/* Form Body + Pinned Footer */}
+        <form onSubmit={handleSubmit} noValidate className="flex-1 min-h-0 flex flex-col">
+          <div
+            ref={formScrollRef}
+            className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y px-5 sm:px-6 py-4 sm:py-5 space-y-4"
+          >
+            {error && (
+              <div
+                role="alert"
+                className="rounded-xl border border-[#FECDD3] bg-[#FFF1F2] px-4 py-3 text-sm text-[#BE123C]"
+              >
+                {error}
+              </div>
+            )}
 
-          {/* Primary Fields */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <div>
-              <label htmlFor="word-en" className="block text-xs font-semibold text-[#0F172A] mb-1.5">
-                İngilizce Kelime *
-              </label>
-              <input
-                id="word-en"
-                type="text"
-                autoFocus
-                maxLength={120}
-                value={english}
-                onChange={(e) => {
-                  setEnglish(e.target.value);
-                  if (error) setError(null);
-                }}
+            {/* Primary Fields */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div>
+                <label htmlFor="word-en" className="block text-xs font-semibold text-[#0F172A] mb-1.5">
+                  İngilizce Kelime *
+                </label>
+                <input
+                  ref={englishInputRef}
+                  id="word-en"
+                  type="text"
+                  maxLength={120}
+                  value={english}
+                  onChange={(e) => {
+                    setEnglish(e.target.value);
+                    if (error) setError(null);
+                  }}
                 placeholder="Örn: Resilient"
                 className="w-full rounded-xl border border-[#E3ECF8] bg-[#F5F8FD] px-3.5 py-2.5 text-sm text-[#0F172A] placeholder:text-[#64748B] focus:outline-none focus:border-[#1D5CE5] focus:bg-white transition-colors min-h-[44px]"
               />
@@ -404,21 +538,22 @@ export const WordFormModal: React.FC = () => {
               )}
             </div>
           </div>
+          </div>
 
-          {/* Sticky Footer Actions */}
-          <div className="pt-3 border-t border-[#E3ECF8] flex flex-col-reverse sm:flex-row sm:justify-end gap-2.5">
+          {/* Pinned Footer Actions */}
+          <div className="shrink-0 px-5 sm:px-6 py-3 sm:py-4 border-t border-[#E3ECF8] bg-white pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-4 flex flex-row sm:justify-end gap-2.5">
             <button
               type="button"
               disabled={isSaving}
               onClick={closeWordModal}
-              className="px-4 py-2.5 rounded-xl border border-[#E3ECF8] bg-white text-sm font-medium text-[#0F172A] hover:bg-[#EEF3FB] transition-colors min-h-[44px] disabled:opacity-50"
+              className="flex-1 sm:flex-initial px-4 py-2.5 rounded-xl border border-[#E3ECF8] bg-white text-sm font-medium text-[#0F172A] hover:bg-[#EEF3FB] transition-colors min-h-[44px] disabled:opacity-50"
             >
               İptal
             </button>
             <button
               type="submit"
               disabled={isSaving}
-              className="px-5 py-2.5 rounded-xl bg-[#1D5CE5] text-sm font-semibold text-white hover:bg-[#1446B8] disabled:opacity-60 transition-colors min-h-[44px]"
+              className="flex-1 sm:flex-initial px-5 py-2.5 rounded-xl bg-[#1D5CE5] text-sm font-semibold text-white hover:bg-[#1446B8] disabled:opacity-60 transition-colors min-h-[44px]"
             >
               {isSaving
                 ? 'Kaydediliyor...'
