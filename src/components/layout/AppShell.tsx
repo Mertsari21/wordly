@@ -39,6 +39,7 @@ const MOBILE_NAV: { id: AppView; label: string; icon: React.ComponentType<{ clas
   { id: 'bank', label: '1000 Kelime', icon: Sparkles },
   { id: 'flashcards', label: 'Çalış', icon: Layers },
   { id: 'categories', label: 'Kategoriler', icon: FolderKanban },
+  { id: 'stats', label: 'İstatistikler', icon: BarChart3 },
 ];
 
 export const AppShell: React.FC<AppShellProps> = ({ children }) => {
@@ -241,7 +242,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
         aria-label="Mobil alt menü"
         className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-[#E3ECF8] pb-safe shadow-[0_-6px_24px_rgba(23,67,165,0.06)]"
       >
-        <div className="grid grid-cols-5 h-[66px] items-center px-1.5">
+        <div className="grid grid-cols-6 h-[66px] items-center px-1">
           {MOBILE_NAV.map((item) => {
             const Icon = item.icon;
             const isActive =
@@ -253,17 +254,17 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
                 key={item.id}
                 type="button"
                 onClick={() => handleNavigate(item.id)}
-                className="relative flex flex-col items-center justify-center gap-1 h-full min-h-[48px] px-1 active:scale-95 transition-transform"
+                className="relative flex flex-col items-center justify-center gap-1 h-full min-h-[48px] min-w-0 px-0.5 active:scale-95 transition-transform"
               >
                 <span
-                  className={`flex items-center justify-center w-10 h-7 rounded-xl transition-colors ${
+                  className={`flex items-center justify-center w-9 h-7 rounded-xl transition-colors ${
                     isActive ? 'text-[#1D5CE5]' : 'text-[#64748B]'
                   }`}
                 >
                   <Icon className="w-[21px] h-[21px]" />
                 </span>
                 <span
-                  className={`text-[11px] leading-none truncate max-w-full ${
+                  className={`text-[10px] sm:text-[11px] leading-none tracking-tight truncate max-w-full ${
                     isActive ? 'font-semibold text-[#1D5CE5]' : 'font-medium text-[#64748B]'
                   }`}
                 >
@@ -272,7 +273,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
                 {isActive && (
                   <span
                     aria-hidden="true"
-                    className="absolute bottom-1 w-8 h-[3px] rounded-full bg-[#1D5CE5]"
+                    className="absolute bottom-1 w-7 h-[3px] rounded-full bg-[#1D5CE5]"
                   />
                 )}
               </button>

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Check, Plus, X } from 'lucide-react';
 import { useVocab } from '../../context/VocabContext';
 import { PALETTE_SWATCHES, WORD_TYPES, type WordType } from '../../types/vocab';
@@ -34,8 +35,13 @@ export const WordFormModal: React.FC = () => {
   const [isCreatingTag, setIsCreatingTag] = useState(false);
 
   const overlayRef = useRef<HTMLDivElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const formScrollRef = useRef<HTMLDivElement>(null);
   const englishInputRef = useRef<HTMLInputElement>(null);
+  const [mobileLayout, setMobileLayout] = useState<{
+    dialogHeight: number | null;
+    isKeyboardOpen: boolean;
+  }>({ dialogHeight: null, isKeyboardOpen: false });
 
   useEffect(() => {
     if (!isWordModalOpen) return;
@@ -113,14 +119,21 @@ export const WordFormModal: React.FC = () => {
 
   // Keep modal fitted strictly inside visualViewport when mobile virtual keyboard opens/closes
   useEffect(() => {
-    if (!isWordModalOpen) return;
+    if (!isWordModalOpen) {
+      setMobileLayout({ dialogHeight: null, isKeyboardOpen: false });
+      return;
+    }
 
     const overlay = overlayRef.current;
-    const vv = window.visualViewport;
-    if (!overlay || !vv) return;
+    const dialog = dialogRef.current;
+    if (!overlay) return;
 
+    const vv = window.visualViewport;
     let rafId = 0;
-    let lastHeight = vv.height;
+    const timers: number[] = [];
+    let lastWidth = vv?.width && vv.width > 100 ? vv.width : window.innerWidth;
+    let baseHeight = Math.max(window.innerHeight, vv?.height || 0);
+    let lastHeight = vv?.height || window.innerHeight;
 
     const ensureFocusedFieldVisible = () => {
       const container = formScrollRef.current;
@@ -136,45 +149,83 @@ export const WordFormModal: React.FC = () => {
       }
     };
 
-    const syncViewport = () => {
-      cancelAnimationFrame(rafId);
-      rafId = requestAnimationFrame(() => {
-        const isMobileOrKeyboard =
-          window.innerWidth < 640 || vv.height < window.innerHeight - 80;
+    const applyViewport = () => {
+      const vw = vv?.width && vv.width > 100 ? vv.width : window.innerWidth;
+      const vh = vv?.height && vv.height > 100 ? vv.height : window.innerHeight;
+      const offsetTop = vv?.offsetTop ?? 0;
+      const offsetLeft = vv?.offsetLeft ?? 0;
 
-        if (isMobileOrKeyboard) {
-          overlay.style.top = `${vv.offsetTop}px`;
-          overlay.style.left = `${vv.offsetLeft}px`;
-          overlay.style.width = `${vv.width}px`;
-          overlay.style.height = `${vv.height}px`;
-          overlay.style.bottom = 'auto';
-          overlay.style.right = 'auto';
-        } else {
-          overlay.style.top = '';
-          overlay.style.left = '';
-          overlay.style.width = '';
-          overlay.style.height = '';
-          overlay.style.bottom = '';
-          overlay.style.right = '';
-        }
+      if (Math.abs(vw - lastWidth) > 80) {
+        baseHeight = Math.max(window.innerHeight, vh);
+        lastWidth = vw;
+      } else if (vh > baseHeight) {
+        baseHeight = vh;
+      }
 
-        if (vv.height < lastHeight - 40) {
-          ensureFocusedFieldVisible();
-        }
-        lastHeight = vv.height;
-      });
+      const keyboardOpen = vh < baseHeight - 80 || vh < window.innerHeight - 80;
+      const isMobileOrKeyboard = vw < 640 || keyboardOpen;
+
+      if (isMobileOrKeyboard) {
+        overlay.style.top = `${offsetTop}px`;
+        overlay.style.left = `${offsetLeft}px`;
+        overlay.style.width = `${vw}px`;
+        overlay.style.height = `${vh}px`;
+        overlay.style.bottom = 'auto';
+        overlay.style.right = 'auto';
+
+        const nextHeight = Math.max(220, Math.floor(vh * (keyboardOpen ? 0.98 : 0.92)));
+        setMobileLayout((prev) =>
+          prev.dialogHeight === nextHeight && prev.isKeyboardOpen === keyboardOpen
+            ? prev
+            : { dialogHeight: nextHeight, isKeyboardOpen: keyboardOpen }
+        );
+      } else {
+        overlay.style.top = '';
+        overlay.style.left = '';
+        overlay.style.width = '';
+        overlay.style.height = '';
+        overlay.style.bottom = '';
+        overlay.style.right = '';
+        setMobileLayout((prev) =>
+          prev.dialogHeight === null && !prev.isKeyboardOpen
+            ? prev
+            : { dialogHeight: null, isKeyboardOpen: false }
+        );
+      }
+
+      if (vh < lastHeight - 40) {
+        ensureFocusedFieldVisible();
+      }
+      lastHeight = vh;
     };
 
-    syncViewport();
-    vv.addEventListener('resize', syncViewport);
-    vv.addEventListener('scroll', syncViewport);
+    const syncViewport = () => {
+      cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(applyViewport);
+    };
+
+    const scheduleSettleSync = () => {
+      syncViewport();
+      timers.push(window.setTimeout(applyViewport, 80));
+      timers.push(window.setTimeout(applyViewport, 280));
+    };
+
+    applyViewport();
+    timers.push(window.setTimeout(applyViewport, 60));
+    vv?.addEventListener('resize', syncViewport);
+    vv?.addEventListener('scroll', syncViewport);
     window.addEventListener('resize', syncViewport);
+    dialog?.addEventListener('focusin', scheduleSettleSync);
+    dialog?.addEventListener('focusout', scheduleSettleSync);
 
     return () => {
+      timers.forEach((id) => window.clearTimeout(id));
       cancelAnimationFrame(rafId);
-      vv.removeEventListener('resize', syncViewport);
-      vv.removeEventListener('scroll', syncViewport);
+      vv?.removeEventListener('resize', syncViewport);
+      vv?.removeEventListener('scroll', syncViewport);
       window.removeEventListener('resize', syncViewport);
+      dialog?.removeEventListener('focusin', scheduleSettleSync);
+      dialog?.removeEventListener('focusout', scheduleSettleSync);
       overlay.style.top = '';
       overlay.style.left = '';
       overlay.style.width = '';
@@ -195,7 +246,7 @@ export const WordFormModal: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isWordModalOpen, isSaving, closeWordModal]);
 
-  if (!isWordModalOpen) return null;
+  if (!isWordModalOpen || typeof document === 'undefined') return null;
 
   const toggleTag = (tagId: string) => {
     setSelectedTagIds((prev) =>
@@ -287,24 +338,41 @@ export const WordFormModal: React.FC = () => {
     }
   };
 
-  return (
+  return createPortal(
     <div
       ref={overlayRef}
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#0F172A]/45 backdrop-blur-xs sm:p-4 overscroll-none"
+      className="fixed inset-0 z-[9999] flex items-end sm:items-center justify-center bg-[#0F172A]/45 backdrop-blur-xs sm:p-4 overscroll-none"
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="word-modal-title"
-        className="w-full sm:max-w-lg max-h-[94%] sm:max-h-[90dvh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-white border border-[#E3ECF8] shadow-2xl overflow-hidden"
+        style={
+          mobileLayout.dialogHeight
+            ? {
+                height: `${mobileLayout.dialogHeight}px`,
+                maxHeight: `${mobileLayout.dialogHeight}px`,
+              }
+            : undefined
+        }
+        className="w-full sm:max-w-lg h-[92%] sm:h-auto max-h-[94%] sm:max-h-[90dvh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-white border border-[#E3ECF8] shadow-2xl overflow-hidden"
       >
         {/* Sheet Drag Handle on Mobile */}
-        <div className="sm:hidden pt-3 pb-1 flex justify-center shrink-0">
+        <div
+          className={`sm:hidden flex justify-center shrink-0 ${
+            mobileLayout.isKeyboardOpen ? 'pt-2 pb-0.5' : 'pt-3 pb-1'
+          }`}
+        >
           <div className="w-10 h-1.5 rounded-full bg-[#D8D4C9]" />
         </div>
 
         {/* Header */}
-        <div className="flex items-center justify-between px-5 sm:px-6 py-3.5 sm:py-4 border-b border-[#E3ECF8] shrink-0">
+        <div
+          className={`flex items-center justify-between px-5 sm:px-6 border-b border-[#E3ECF8] shrink-0 ${
+            mobileLayout.isKeyboardOpen ? 'py-2' : 'py-3.5 sm:py-4'
+          }`}
+        >
           <div>
             <h2 id="word-modal-title" className="text-lg font-semibold text-[#0F172A]">
               {editingWord ? 'Kelimeyi Düzenle' : 'Yeni Kelime Ekle'}
@@ -322,10 +390,10 @@ export const WordFormModal: React.FC = () => {
         </div>
 
         {/* Form Body + Pinned Footer */}
-        <form onSubmit={handleSubmit} noValidate className="flex-1 min-h-0 flex flex-col">
+        <form onSubmit={handleSubmit} noValidate className="flex-1 min-h-0 grid grid-rows-[minmax(0,1fr)_auto] overflow-hidden">
           <div
             ref={formScrollRef}
-            className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y px-5 sm:px-6 py-4 sm:py-5 space-y-4"
+            className="min-h-0 overflow-y-auto overscroll-contain touch-pan-y px-5 sm:px-6 py-4 sm:py-5 space-y-4"
           >
             {error && (
               <div
@@ -541,7 +609,13 @@ export const WordFormModal: React.FC = () => {
           </div>
 
           {/* Pinned Footer Actions */}
-          <div className="shrink-0 px-5 sm:px-6 py-3 sm:py-4 border-t border-[#E3ECF8] bg-white pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-4 flex flex-row sm:justify-end gap-2.5">
+          <div
+            className={`shrink-0 px-5 sm:px-6 border-t border-[#E3ECF8] bg-white flex flex-row sm:justify-end gap-2.5 ${
+              mobileLayout.isKeyboardOpen
+                ? 'py-2.5'
+                : 'py-3 sm:py-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-4'
+            }`}
+          >
             <button
               type="button"
               disabled={isSaving}
@@ -564,6 +638,7 @@ export const WordFormModal: React.FC = () => {
           </div>
         </form>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };
