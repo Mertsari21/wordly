@@ -7,7 +7,6 @@ import { FlashcardsView } from './components/views/FlashcardsView';
 import { NotebookView } from './components/views/NotebookView';
 import { SettingsView } from './components/views/SettingsView';
 import { StatsView } from './components/views/StatsView';
-import { TagsView } from './components/views/TagsView';
 import { WordBank1000View } from './components/views/WordBank1000View';
 import { VocabProvider, useVocab } from './context/VocabContext';
 
@@ -77,7 +76,6 @@ function WordlyRouter() {
       {activeView === 'bank' && <WordBank1000View />}
       {activeView === 'flashcards' && <FlashcardsView />}
       {activeView === 'categories' && <CategoriesView />}
-      {activeView === 'tags' && <TagsView />}
       {activeView === 'stats' && <StatsView />}
       {activeView === 'settings' && <SettingsView />}
       <WordFormModal />

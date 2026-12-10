@@ -33,7 +33,7 @@ const LEVEL_FILTERS: { id: 'all' | CommonWordLevel; label: string }[] = [
 ];
 
 export const WordBank1000View: React.FC = () => {
-  const { words, categories, tags, addWordsBulk, setActiveView } = useVocab();
+  const { words, categories, addWordsBulk, setActiveView } = useVocab();
   const activeSpeechText = useActiveSpeech();
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -42,9 +42,8 @@ export const WordBank1000View: React.FC = () => {
   const [typeFilter, setTypeFilter] = useState<'all' | WordType>('all');
   const [page, setPage] = useState(1);
 
-  // Target Category & Tags for newly auto-added words
+  // Target Category for newly auto-added words
   const [targetCategoryId, setTargetCategoryId] = useState<string>('');
-  const [targetTagIds, setTargetTagIds] = useState<string[]>([]);
 
   // Multi-select & Feedback
   const [selectedWords, setSelectedWords] = useState<Set<string>>(new Set());
@@ -122,7 +121,6 @@ export const WordBank1000View: React.FC = () => {
     exampleTr: item.exampleTr,
     note: `En sık kullanılan 1000 kelime (#${item.rank} · ${item.level})`,
     categoryId: targetCategoryId || null,
-    tagIds: targetTagIds,
     status: 'new',
   });
 
@@ -147,12 +145,6 @@ export const WordBank1000View: React.FC = () => {
     } finally {
       setIsAdding(false);
     }
-  };
-
-  const toggleTag = (tagId: string) => {
-    setTargetTagIds((prev) =>
-      prev.includes(tagId) ? prev.filter((id) => id !== tagId) : [...prev, tagId]
-    );
   };
 
   const toggleSelectWord = (english: string) => {
@@ -244,7 +236,7 @@ export const WordBank1000View: React.FC = () => {
           />
         </div>
 
-        {/* Auto-Add Target Category & Tags */}
+        {/* Auto-Add Target Category */}
         <div className="pt-2 border-t border-[#EEF3FB] flex flex-col md:flex-row md:items-center gap-3 text-xs">
           <div className="flex items-center gap-2">
             <Layers className="w-4 h-4 text-[#1D5CE5] shrink-0" />
@@ -265,29 +257,6 @@ export const WordBank1000View: React.FC = () => {
               ))}
             </select>
           </div>
-
-          {tags.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="font-semibold text-[#64748B] mr-1">Etiketler:</span>
-              {tags.map((tag) => {
-                const active = targetTagIds.includes(tag.id);
-                return (
-                  <button
-                    key={tag.id}
-                    type="button"
-                    onClick={() => toggleTag(tag.id)}
-                    className={`rounded-lg px-2.5 py-1 text-xs font-medium border transition-colors min-h-[32px] ${
-                      active
-                        ? 'bg-[#1D5CE5] text-white border-[#1D5CE5]'
-                        : 'bg-[#F5F8FD] text-[#475569] border-[#E3ECF8] hover:border-[#BFD4FA]'
-                    }`}
-                  >
-                    #{tag.name}
-                  </button>
-                );
-              })}
-            </div>
-          )}
         </div>
       </section>
 

@@ -14,7 +14,6 @@ import {
   createCategoryEntity,
   createEntityId,
   createLocalProfile,
-  createTagEntity,
   getActiveLocalUserId,
   getLocalProfiles,
   loadLocalWorkspace,
@@ -24,9 +23,6 @@ import {
   persistCategoryUpdate,
   persistProfileUpdate,
   persistReview,
-  persistTagCreate,
-  persistTagDelete,
-  persistTagUpdate,
   persistWordCreate,
   persistWordDelete,
   persistWordsBulkCreate,
@@ -45,7 +41,6 @@ import {
   type LearningStatus,
   type ReviewRating,
   type StudyLog,
-  type Tag,
   type UserProfile,
   type Word,
   type WordType,
@@ -60,7 +55,6 @@ export interface WordInput {
   exampleTr: string;
   note: string;
   categoryId: string | null;
-  tagIds: string[];
   status: Word['status'];
 }
 
@@ -79,8 +73,6 @@ interface VocabContextValue {
   setActiveView: (view: AppView) => void;
   notebookFilterCategoryId: string | 'all';
   setNotebookFilterCategoryId: (id: string | 'all') => void;
-  notebookFilterTagId: string | 'all';
-  setNotebookFilterTagId: (id: string | 'all') => void;
   flashcardLaunch: FlashcardLaunchConfig | null;
   launchFlashcards: (config: FlashcardLaunchConfig) => void;
   clearFlashcardLaunch: () => void;
@@ -88,16 +80,15 @@ interface VocabContextValue {
   // Quick Add / Edit Word Modal
   isWordModalOpen: boolean;
   editingWord: Word | null;
-  openAddWordModal: (prefill?: { categoryId?: string | null; tagIds?: string[] }) => void;
+  openAddWordModal: (prefill?: { categoryId?: string | null }) => void;
   openEditWordModal: (word: Word) => void;
   closeWordModal: () => void;
-  wordModalPrefill: { categoryId?: string | null; tagIds?: string[] } | null;
+  wordModalPrefill: { categoryId?: string | null } | null;
 
   // Data
   profile: UserProfile;
   localProfiles: UserProfile[];
   categories: Category[];
-  tags: Tag[];
   words: Word[];
   studyLogs: StudyLog[];
 
@@ -111,11 +102,6 @@ interface VocabContextValue {
   addCategory: (input: { name: string; description: string; color: string }) => Promise<Category>;
   updateCategory: (id: string, input: { name: string; description: string; color: string }) => Promise<void>;
   deleteCategory: (id: string) => Promise<void>;
-
-  // Tag CRUD
-  addTag: (input: { name: string; color: string }) => Promise<Tag>;
-  updateTag: (id: string, input: { name: string; color: string }) => Promise<void>;
-  deleteTag: (id: string) => Promise<void>;
 
   // Study / SRS
   recordStudyRating: (wordId: string, rating: ReviewRating) => Promise<Word | null>;
@@ -176,14 +162,12 @@ export const VocabProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const [activeView, setActiveView] = useState<AppView>('dashboard');
   const [notebookFilterCategoryId, setNotebookFilterCategoryId] = useState<string | 'all'>('all');
-  const [notebookFilterTagId, setNotebookFilterTagId] = useState<string | 'all'>('all');
   const [flashcardLaunch, setFlashcardLaunch] = useState<FlashcardLaunchConfig | null>(null);
 
   const [isWordModalOpen, setIsWordModalOpen] = useState(false);
   const [editingWord, setEditingWord] = useState<Word | null>(null);
   const [wordModalPrefill, setWordModalPrefill] = useState<{
     categoryId?: string | null;
-    tagIds?: string[];
   } | null>(null);
 
   const [localProfiles, setLocalProfiles] = useState<UserProfile[]>(() => getLocalProfiles());
@@ -302,7 +286,7 @@ export const VocabProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   // Word Modal Controls
   const openAddWordModal = useCallback(
-    (prefill?: { categoryId?: string | null; tagIds?: string[] }) => {
+    (prefill?: { categoryId?: string | null }) => {
       setEditingWord(null);
       setWordModalPrefill(prefill || null);
       setIsWordModalOpen(true);
@@ -428,7 +412,6 @@ export const VocabProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         exampleTr: input.exampleTr.trim(),
         note: input.note.trim(),
         categoryId: input.categoryId,
-        tagIds: input.tagIds,
         status: input.status,
         updatedAt: new Date().toISOString(),
       };
@@ -584,111 +567,6 @@ export const VocabProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [commitState, notebookFilterCategoryId]
   );
 
-  // CRUD: Tags
-  const addTag = useCallback(
-    async (input: { name: string; color: string }) => {
-      const prevSnap = snapshotRef.current;
-      const mode = storageModeRef.current;
-      const newTag = createTagEntity(prevSnap.profile.id, input);
-
-      commitState((prev) => ({
-        ...prev,
-        tags: [...prev.tags, newTag],
-      }));
-
-      try {
-        await persistTagCreate(mode, prevSnap.profile.id, newTag);
-        setOperationError(null);
-        return newTag;
-      } catch {
-        commitState((prev) => ({
-          ...prev,
-          tags: prev.tags.filter((t) => t.id !== newTag.id),
-        }));
-        const msg = 'Etiket oluşturulamadı. Lütfen tekrar dene.';
-        setOperationError(msg);
-        throw new Error(msg);
-      }
-    },
-    [commitState]
-  );
-
-  const updateTag = useCallback(
-    async (id: string, input: { name: string; color: string }) => {
-      const prevSnap = snapshotRef.current;
-      const mode = storageModeRef.current;
-      const existing = prevSnap.tags.find((t) => t.id === id);
-      if (!existing) return;
-
-      const updatedTag: Tag = {
-        ...existing,
-        name: input.name.trim(),
-        color: input.color,
-      };
-
-      commitState((prev) => ({
-        ...prev,
-        tags: prev.tags.map((t) => (t.id === id ? updatedTag : t)),
-      }));
-
-      try {
-        await persistTagUpdate(mode, prevSnap.profile.id, updatedTag);
-        setOperationError(null);
-      } catch {
-        commitState((prev) => ({
-          ...prev,
-          tags: prev.tags.map((t) => (t.id === id ? existing : t)),
-        }));
-        const msg = 'Etiket güncellenemedi. Lütfen tekrar dene.';
-        setOperationError(msg);
-        throw new Error(msg);
-      }
-    },
-    [commitState]
-  );
-
-  const deleteTag = useCallback(
-    async (id: string) => {
-      const prevSnap = snapshotRef.current;
-      const mode = storageModeRef.current;
-      const removedTag = prevSnap.tags.find((t) => t.id === id);
-      if (!removedTag) return;
-      const affectedWordIds = new Set(
-        prevSnap.words.filter((w) => w.tagIds.includes(id)).map((w) => w.id)
-      );
-
-      commitState((prev) => ({
-        ...prev,
-        tags: prev.tags.filter((t) => t.id !== id),
-        words: prev.words.map((w) => ({
-          ...w,
-          tagIds: w.tagIds.filter((tid) => tid !== id),
-        })),
-      }));
-
-      if (notebookFilterTagId === id) {
-        setNotebookFilterTagId('all');
-      }
-
-      try {
-        await persistTagDelete(mode, prevSnap.profile.id, id);
-        setOperationError(null);
-      } catch {
-        commitState((prev) => ({
-          ...prev,
-          tags: [...prev.tags, removedTag],
-          words: prev.words.map((w) =>
-            affectedWordIds.has(w.id) && !w.tagIds.includes(id)
-              ? { ...w, tagIds: [...w.tagIds, id] }
-              : w
-          ),
-        }));
-        setOperationError('Etiket silinemedi. Lütfen tekrar dene.');
-      }
-    },
-    [commitState, notebookFilterTagId]
-  );
-
   // Study / SRS Review
   const recordStudyRating = useCallback(
     async (wordId: string, rating: ReviewRating) => {
@@ -768,7 +646,6 @@ export const VocabProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setSnapshot(loaded);
     setLocalProfiles(getLocalProfiles());
     setNotebookFilterCategoryId('all');
-    setNotebookFilterTagId('all');
     setOperationError(null);
   }, []);
 
@@ -779,7 +656,6 @@ export const VocabProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setSnapshot(loaded);
     setLocalProfiles(getLocalProfiles());
     setNotebookFilterCategoryId('all');
-    setNotebookFilterTagId('all');
     setOperationError(null);
   }, []);
 
@@ -823,28 +699,6 @@ export const VocabProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             };
           });
 
-        const tagIdMap = new Map<string, string>();
-        const cleanTags: Tag[] = (Array.isArray(parsed.tags) ? parsed.tags : [])
-          .filter(
-            (t): t is Tag =>
-              Boolean(t) && typeof t === 'object' && typeof t.name === 'string' && t.name.trim().length > 0
-          )
-          .slice(0, 500)
-          .map((t, idx) => {
-            const newId = createEntityId('tag');
-            if (typeof t.id === 'string') tagIdMap.set(t.id, newId);
-            return {
-              id: newId,
-              userId,
-              name: t.name.trim().slice(0, 60),
-              color:
-                typeof t.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(t.color)
-                  ? t.color
-                  : PALETTE_SWATCHES[idx % PALETTE_SWATCHES.length],
-              createdAt: typeof t.createdAt === 'string' ? t.createdAt : nowIso,
-            };
-          });
-
         const wordIdMap = new Map<string, string>();
         const cleanWords: Word[] = parsed.words
           .filter(
@@ -860,14 +714,6 @@ export const VocabProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           .map((w) => {
             const newId = createEntityId('word');
             if (typeof w.id === 'string') wordIdMap.set(w.id, newId);
-            const rawTagIds = Array.isArray(w.tagIds) ? w.tagIds : [];
-            const mappedTagIds = Array.from(
-              new Set(
-                rawTagIds
-                  .map((tid) => (typeof tid === 'string' ? tagIdMap.get(tid) : undefined))
-                  .filter((tid): tid is string => Boolean(tid))
-              )
-            );
             return {
               id: newId,
               userId,
@@ -879,7 +725,6 @@ export const VocabProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               note: typeof w.note === 'string' ? w.note.trim().slice(0, 500) : '',
               categoryId:
                 typeof w.categoryId === 'string' ? catIdMap.get(w.categoryId) || null : null,
-              tagIds: mappedTagIds,
               status: VALID_STATUSES.has(w.status) ? w.status : 'new',
               repetitions: typeof w.repetitions === 'number' && w.repetitions >= 0 ? w.repetitions : 0,
               easeFactor:
@@ -929,7 +774,6 @@ export const VocabProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             dailyGoal: cleanGoal,
           },
           categories: cleanCategories,
-          tags: cleanTags,
           words: cleanWords,
           studyLogs: cleanLogs,
         };
@@ -945,7 +789,6 @@ export const VocabProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         snapshotRef.current = merged;
         setSnapshot(merged);
         setNotebookFilterCategoryId('all');
-        setNotebookFilterTagId('all');
         setOperationError(null);
         return true;
       } catch {
@@ -960,7 +803,6 @@ export const VocabProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     snapshotRef.current = fresh;
     setSnapshot(fresh);
     setNotebookFilterCategoryId('all');
-    setNotebookFilterTagId('all');
     setOperationError(null);
   }, []);
 
@@ -1032,8 +874,6 @@ export const VocabProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setActiveView,
       notebookFilterCategoryId,
       setNotebookFilterCategoryId,
-      notebookFilterTagId,
-      setNotebookFilterTagId,
       flashcardLaunch,
       launchFlashcards,
       clearFlashcardLaunch,
@@ -1046,7 +886,6 @@ export const VocabProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       profile: snapshot.profile,
       localProfiles,
       categories: snapshot.categories,
-      tags: snapshot.tags,
       words: snapshot.words,
       studyLogs: snapshot.studyLogs,
       addWord,
@@ -1056,9 +895,6 @@ export const VocabProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       addCategory,
       updateCategory,
       deleteCategory,
-      addTag,
-      updateTag,
-      deleteTag,
       recordStudyRating,
       updateProfile,
       switchLocalProfile,
@@ -1080,7 +916,6 @@ export const VocabProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       clearOperationError,
       activeView,
       notebookFilterCategoryId,
-      notebookFilterTagId,
       flashcardLaunch,
       launchFlashcards,
       clearFlashcardLaunch,
@@ -1099,9 +934,6 @@ export const VocabProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       addCategory,
       updateCategory,
       deleteCategory,
-      addTag,
-      updateTag,
-      deleteTag,
       recordStudyRating,
       updateProfile,
       switchLocalProfile,

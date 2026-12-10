@@ -18,7 +18,6 @@ export type AppView =
   | 'bank'
   | 'flashcards'
   | 'categories'
-  | 'tags'
   | 'stats'
   | 'settings';
 
@@ -26,7 +25,7 @@ export type FlashcardMode =
   | 'all'
   | 'due'
   | 'category'
-  | 'tag'
+  | 'wordType'
   | 'unlearned'
   | 'hard'
   | 'random';
@@ -34,7 +33,7 @@ export type FlashcardMode =
 export interface FlashcardLaunchConfig {
   mode: FlashcardMode;
   categoryId?: string;
-  tagId?: string;
+  wordType?: WordType;
   autoStart?: boolean;
 }
 
@@ -43,14 +42,6 @@ export interface Category {
   userId: string;
   name: string;
   description: string;
-  color: string;
-  createdAt: string;
-}
-
-export interface Tag {
-  id: string;
-  userId: string;
-  name: string;
   color: string;
   createdAt: string;
 }
@@ -65,7 +56,6 @@ export interface Word {
   exampleTr: string;
   note: string;
   categoryId: string | null;
-  tagIds: string[];
   status: LearningStatus;
   repetitions: number;
   easeFactor: number;
@@ -98,7 +88,6 @@ export interface UserProfile {
 export interface WorkspaceSnapshot {
   profile: UserProfile;
   categories: Category[];
-  tags: Tag[];
   words: Word[];
   studyLogs: StudyLog[];
 }

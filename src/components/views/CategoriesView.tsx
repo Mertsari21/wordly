@@ -136,24 +136,6 @@ export const CategoriesView: React.FC = () => {
 
   return (
     <div className="space-y-5">
-      {/* Mobile Sub-nav between Categories & Tags */}
-      <div className="md:hidden flex items-center gap-1 p-1 bg-white border border-[#E3ECF8] rounded-xl w-fit">
-        <button
-          type="button"
-          onClick={() => setActiveView('categories')}
-          className="px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-[#1D5CE5] text-white min-h-[36px]"
-        >
-          Kategoriler
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveView('tags')}
-          className="px-3.5 py-1.5 text-xs font-medium rounded-lg text-[#475569] hover:text-[#0F172A] min-h-[36px]"
-        >
-          Özel Etiketler
-        </button>
-      </div>
-
       {/* Category Detail View vs Grid */}
       {selectedCategory ? (
         <div className="space-y-5">

@@ -1,4 +1,4 @@
-import type { Category, StudyLog, Tag, UserProfile, Word, WorkspaceSnapshot } from '../types/vocab';
+import type { Category, StudyLog, UserProfile, Word, WorkspaceSnapshot } from '../types/vocab';
 
 function daysAgoIso(days: number, hourOffset = 10): string {
   const d = new Date();
@@ -84,18 +84,6 @@ export function createSeedWorkspace(profile: UserProfile): WorkspaceSnapshot {
     },
   ];
 
-  const tags: Tag[] = [
-    { id: 'tag-a1', userId: uid, name: 'A1', color: '#16A34A', createdAt: daysAgoIso(14) },
-    { id: 'tag-a2', userId: uid, name: 'A2', color: '#1D5CE5', createdAt: daysAgoIso(14) },
-    { id: 'tag-b1', userId: uid, name: 'B1', color: '#0284C7', createdAt: daysAgoIso(14) },
-    { id: 'tag-b2', userId: uid, name: 'B2', color: '#4F46E5', createdAt: daysAgoIso(14) },
-    { id: 'tag-difficult', userId: uid, name: 'Difficult', color: '#E11D48', createdAt: daysAgoIso(13) },
-    { id: 'tag-important', userId: uid, name: 'Important', color: '#D97706', createdAt: daysAgoIso(13) },
-    { id: 'tag-daily', userId: uid, name: 'Daily', color: '#1D5CE5', createdAt: daysAgoIso(12) },
-    { id: 'tag-exam', userId: uid, name: 'Exam', color: '#9333EA', createdAt: daysAgoIso(12) },
-    { id: 'tag-review', userId: uid, name: 'To Review', color: '#475569', createdAt: daysAgoIso(11) },
-  ];
-
   const words: Word[] = [
     {
       id: 'word-between',
@@ -107,7 +95,6 @@ export function createSeedWorkspace(profile: UserProfile): WorkspaceSnapshot {
       exampleTr: 'Kütüphane ile tren istasyonu arasında sakin bir park var.',
       note: 'Genellikle iki şey veya kişi arasındaki konumu ya da ilişkiyi belirtirken kullanılır.',
       categoryId: 'cat-daily',
-      tagIds: ['tag-a2', 'tag-important'],
       status: 'learned',
       repetitions: 3,
       easeFactor: 2.6,
@@ -130,7 +117,6 @@ export function createSeedWorkspace(profile: UserProfile): WorkspaceSnapshot {
       exampleTr: 'Proje teslim tarihi sıkışık olmasına rağmen ekip tüm özellikleri zamanında teslim etti.',
       note: 'Arkasından mutlaka tam bir cümle (özne + yüklem) gelir; "despite" ile karıştırmamalıyım.',
       categoryId: 'cat-business',
-      tagIds: ['tag-b1', 'tag-important', 'tag-exam'],
       status: 'learning',
       repetitions: 1,
       easeFactor: 2.35,
@@ -153,7 +139,6 @@ export function createSeedWorkspace(profile: UserProfile): WorkspaceSnapshot {
       exampleTr: 'Her sabah on dakika pratik yapmak konuşma akıcılığını istikrarlı bir şekilde geliştirecektir.',
       note: 'Hem geçişli (improve something) hem geçişsiz (my English improved) kullanılabilir.',
       categoryId: 'cat-verbs',
-      tagIds: ['tag-a2', 'tag-daily'],
       status: 'learned',
       repetitions: 2,
       easeFactor: 2.5,
@@ -176,7 +161,6 @@ export function createSeedWorkspace(profile: UserProfile): WorkspaceSnapshot {
       exampleTr: 'Gün batımından önce eski şehrin dar sokaklarının içinden yürüdük.',
       note: 'Okunuşu /θruː/. "Thorough" (kapsamlı) ve "though" (gerçi) ile yazımını karıştırma.',
       categoryId: 'cat-daily',
-      tagIds: ['tag-b1', 'tag-difficult', 'tag-review'],
       status: 'learning',
       repetitions: 0,
       easeFactor: 2.15,
@@ -199,7 +183,6 @@ export function createSeedWorkspace(profile: UserProfile): WorkspaceSnapshot {
       exampleTr: 'Uluslararası bir ürün üzerinde çalışmak ona liderlik etmek için harika bir fırsat sundu.',
       note: '"Take the opportunity" ve "miss an opportunity" kalıplarıyla sık geçer.',
       categoryId: 'cat-business',
-      tagIds: ['tag-b1', 'tag-important'],
       status: 'new',
       repetitions: 0,
       easeFactor: 2.5,
@@ -222,7 +205,6 @@ export function createSeedWorkspace(profile: UserProfile): WorkspaceSnapshot {
       exampleTr: 'İstikrarlı günlük alışkanlıklar, ara sıra yapılan uzun çalışma seanslarından daha önemlidir.',
       note: 'İsim hali "consistency", zarf hali "consistently".',
       categoryId: 'cat-adjectives',
-      tagIds: ['tag-b2', 'tag-daily'],
       status: 'learned',
       repetitions: 3,
       easeFactor: 2.6,
@@ -245,7 +227,6 @@ export function createSeedWorkspace(profile: UserProfile): WorkspaceSnapshot {
       exampleTr: 'Temiz mimari, büyük kod tabanlarının bakımını yapmayı çok daha kolay hale getirir.',
       note: 'Yazılımda "maintainable code" (sürdürülebilir kod) olarak sıkça karşımıza çıkar.',
       categoryId: 'cat-software',
-      tagIds: ['tag-b2', 'tag-important'],
       status: 'new',
       repetitions: 0,
       easeFactor: 2.5,
@@ -268,7 +249,6 @@ export function createSeedWorkspace(profile: UserProfile): WorkspaceSnapshot {
       exampleTr: 'Otel rezervasyonunu yapmadan önce beş günlük Roma seyahat planımızı kesinleştirdik.',
       note: 'Telaffuzu: /aɪˈtɪnəreri/. Havalimanı ve tur rezervasyonlarında çok geçer.',
       categoryId: 'cat-travel',
-      tagIds: ['tag-b2', 'tag-difficult'],
       status: 'learning',
       repetitions: 1,
       easeFactor: 2.2,
@@ -301,7 +281,6 @@ export function createSeedWorkspace(profile: UserProfile): WorkspaceSnapshot {
   return {
     profile,
     categories,
-    tags,
     words,
     studyLogs,
   };

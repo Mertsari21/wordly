@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, Plus, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { useVocab } from '../../context/VocabContext';
-import { PALETTE_SWATCHES, WORD_TYPES, type WordType } from '../../types/vocab';
+import { WORD_TYPES, type WordType } from '../../types/vocab';
 
 export const WordFormModal: React.FC = () => {
   const {
@@ -12,27 +12,19 @@ export const WordFormModal: React.FC = () => {
     closeWordModal,
     words,
     categories,
-    tags,
     addWord,
     updateWord,
-    addTag,
   } = useVocab();
 
   const [english, setEnglish] = useState('');
   const [turkish, setTurkish] = useState('');
   const [wordType, setWordType] = useState<WordType>('Other');
   const [categoryId, setCategoryId] = useState<string>('');
-  const [selectedTagIds, setSelectedTagIds] = useState<string[]>([]);
   const [exampleEn, setExampleEn] = useState('');
   const [exampleTr, setExampleTr] = useState('');
   const [note, setNote] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
-
-  // Quick inline tag creator
-  const [showQuickTag, setShowQuickTag] = useState(false);
-  const [quickTagName, setQuickTagName] = useState('');
-  const [isCreatingTag, setIsCreatingTag] = useState(false);
 
   const overlayRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -46,15 +38,12 @@ export const WordFormModal: React.FC = () => {
   useEffect(() => {
     if (!isWordModalOpen) return;
     setError(null);
-    setShowQuickTag(false);
-    setQuickTagName('');
 
     if (editingWord) {
       setEnglish(editingWord.english);
       setTurkish(editingWord.turkish);
       setWordType(editingWord.wordType || 'Other');
       setCategoryId(editingWord.categoryId || '');
-      setSelectedTagIds(editingWord.tagIds);
       setExampleEn(editingWord.exampleEn);
       setExampleTr(editingWord.exampleTr);
       setNote(editingWord.note || '');
@@ -63,7 +52,6 @@ export const WordFormModal: React.FC = () => {
       setTurkish('');
       setWordType('Other');
       setCategoryId(wordModalPrefill?.categoryId || '');
-      setSelectedTagIds(wordModalPrefill?.tagIds || []);
       setExampleEn('');
       setExampleTr('');
       setNote('');
@@ -248,38 +236,6 @@ export const WordFormModal: React.FC = () => {
 
   if (!isWordModalOpen || typeof document === 'undefined') return null;
 
-  const toggleTag = (tagId: string) => {
-    setSelectedTagIds((prev) =>
-      prev.includes(tagId) ? prev.filter((id) => id !== tagId) : [...prev, tagId]
-    );
-  };
-
-  const handleQuickCreateTag = async () => {
-    const trimmed = quickTagName.trim();
-    if (!trimmed || isCreatingTag) return;
-    const existing = tags.find((t) => t.name.toLowerCase() === trimmed.toLowerCase());
-    if (existing) {
-      if (!selectedTagIds.includes(existing.id)) {
-        setSelectedTagIds((prev) => [...prev, existing.id]);
-      }
-      setQuickTagName('');
-      setShowQuickTag(false);
-      return;
-    }
-    setIsCreatingTag(true);
-    try {
-      const color = PALETTE_SWATCHES[tags.length % PALETTE_SWATCHES.length];
-      const created = await addTag({ name: trimmed, color });
-      setSelectedTagIds((prev) => [...prev, created.id]);
-      setQuickTagName('');
-      setShowQuickTag(false);
-    } catch {
-      setError('Etiket eklenirken bir hata oluştu.');
-    } finally {
-      setIsCreatingTag(false);
-    }
-  };
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSaving) return;
@@ -317,7 +273,6 @@ export const WordFormModal: React.FC = () => {
         turkish: cleanTurkish,
         wordType,
         categoryId: categoryId || null,
-        tagIds: selectedTagIds,
         exampleEn,
         exampleTr,
         note,
@@ -529,81 +484,6 @@ export const WordFormModal: React.FC = () => {
                 placeholder="Örn: Eş anlamlısı 'tough', genellikle resmi yazılarda geçer."
                 className="w-full rounded-xl border border-[#E3ECF8] bg-[#F5F8FD] px-3.5 py-2.5 text-sm text-[#0F172A] placeholder:text-[#64748B] focus:outline-none focus:border-[#1D5CE5] focus:bg-white transition-colors resize-none"
               />
-            </div>
-          </div>
-
-          {/* Multi-Tag Selector */}
-          <div>
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-semibold text-[#0F172A]">
-                Etiketler
-              </span>
-              <button
-                type="button"
-                onClick={() => setShowQuickTag((v) => !v)}
-                className="inline-flex items-center gap-1 text-xs font-medium text-[#1D5CE5] hover:text-[#1446B8] py-1 px-2 rounded-lg hover:bg-[#EAF1FF]"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Yeni Etiket</span>
-              </button>
-            </div>
-
-            {showQuickTag && (
-              <div className="mb-3 flex items-center gap-2">
-                <input
-                  type="text"
-                  maxLength={50}
-                  value={quickTagName}
-                  onChange={(e) => setQuickTagName(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      void handleQuickCreateTag();
-                    }
-                  }}
-                  placeholder="Örn: C1, Phrasal, Interview"
-                  className="flex-1 rounded-xl border border-[#E3ECF8] bg-[#F5F8FD] px-3 py-2 text-sm text-[#0F172A] focus:outline-none focus:border-[#1D5CE5] min-h-[40px]"
-                />
-                <button
-                  type="button"
-                  disabled={isCreatingTag}
-                  onClick={() => void handleQuickCreateTag()}
-                  className="rounded-xl bg-[#1D5CE5] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#1446B8] disabled:opacity-60 min-h-[40px] whitespace-nowrap"
-                >
-                  Ekle
-                </button>
-              </div>
-            )}
-
-            <div className="flex flex-wrap gap-2">
-              {tags.map((tag) => {
-                const selected = selectedTagIds.includes(tag.id);
-                return (
-                  <button
-                    key={tag.id}
-                    type="button"
-                    onClick={() => toggleTag(tag.id)}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium border transition-colors min-h-[36px] ${
-                      selected
-                        ? 'bg-[#1D5CE5] text-white border-[#1D5CE5]'
-                        : 'bg-[#F5F8FD] text-[#475569] border-[#E3ECF8] hover:border-[#1D5CE5]/40 hover:text-[#0F172A]'
-                    }`}
-                  >
-                    {selected ? (
-                      <Check className="w-3.5 h-3.5 shrink-0" />
-                    ) : (
-                      <span
-                        className="w-2 h-2 rounded-full shrink-0"
-                        style={{ backgroundColor: tag.color }}
-                      />
-                    )}
-                    <span>{tag.name}</span>
-                  </button>
-                );
-              })}
-              {tags.length === 0 && (
-                <p className="text-xs text-[#475569]">Henüz etiket yok. Yukarıdan ekleyebilirsiniz.</p>
-              )}
             </div>
           </div>
           </div>

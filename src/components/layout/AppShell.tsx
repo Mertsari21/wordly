@@ -9,7 +9,6 @@ import {
   Plus,
   Settings,
   Sparkles,
-  Tag as TagIcon,
   User,
   X,
 } from 'lucide-react';
@@ -28,7 +27,6 @@ const DESKTOP_NAV: { id: AppView; label: string; icon: React.ComponentType<{ cla
   { id: 'bank', label: '1000 Kelime', icon: Sparkles },
   { id: 'flashcards', label: 'Flashcards', icon: Layers },
   { id: 'categories', label: 'Kategoriler', icon: FolderKanban },
-  { id: 'tags', label: 'Etiketler', icon: TagIcon },
   { id: 'stats', label: 'İstatistikler', icon: BarChart3 },
   { id: 'settings', label: 'Ayarlar', icon: Settings },
 ];
@@ -245,9 +243,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
         <div className="grid grid-cols-6 h-[66px] items-center px-1">
           {MOBILE_NAV.map((item) => {
             const Icon = item.icon;
-            const isActive =
-              activeView === item.id ||
-              (item.id === 'categories' && activeView === 'tags');
+            const isActive = activeView === item.id;
 
             return (
               <button

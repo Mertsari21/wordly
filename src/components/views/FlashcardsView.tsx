@@ -12,7 +12,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useVocab } from '../../context/VocabContext';
-import type { FlashcardMode, ReviewRating, Word } from '../../types/vocab';
+import { WORD_TYPES, type FlashcardMode, type ReviewRating, type Word, type WordType } from '../../types/vocab';
 import { formatNextReviewLabel, isWordDueToday } from '../../utils/srs';
 import { speakEnglish, stopSpeaking } from '../../utils/speech';
 import { useActiveSpeech } from '../../hooks/useActiveSpeech';
@@ -35,7 +35,6 @@ export const FlashcardsView: React.FC = () => {
   const {
     words,
     categories,
-    tags,
     flashcardLaunch,
     clearFlashcardLaunch,
     recordStudyRating,
@@ -47,7 +46,9 @@ export const FlashcardsView: React.FC = () => {
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>(
     () => categories[0]?.id || ''
   );
-  const [selectedTagId, setSelectedTagId] = useState<string>(() => tags[0]?.id || '');
+  const [selectedWordType, setSelectedWordType] = useState<WordType>(
+    () => WORD_TYPES.find((wt) => words.some((w) => w.wordType === wt.value))?.value || 'Noun'
+  );
 
   // Active study session state
   const [deck, setDeck] = useState<Word[]>([]);
@@ -66,24 +67,26 @@ export const FlashcardsView: React.FC = () => {
     }
   }, [categories, selectedCategoryId]);
 
-  useEffect(() => {
-    if (tags.length > 0 && !tags.some((t) => t.id === selectedTagId)) {
-      setSelectedTagId(tags[0].id);
-    } else if (tags.length === 0 && selectedTagId !== '') {
-      setSelectedTagId('');
-    }
-  }, [tags, selectedTagId]);
-
   const categoryMap = useMemo(
     () => new Map(categories.map((c) => [c.id, c.name])),
     [categories]
   );
-  const tagMap = useMemo(() => new Map(tags.map((t) => [t.id, t.name])), [tags]);
+
+  const wordTypeCounts = useMemo(() => {
+    const map = new Map<WordType, number>();
+    for (const wt of WORD_TYPES) {
+      map.set(wt.value, 0);
+    }
+    for (const w of words) {
+      map.set(w.wordType, (map.get(w.wordType) || 0) + 1);
+    }
+    return map;
+  }, [words]);
 
   const buildDeckForMode = (
     targetMode: FlashcardMode,
     catId: string,
-    tId: string
+    wType: WordType
   ): Word[] => {
     let list: Word[] = [];
     if (targetMode === 'all') {
@@ -92,8 +95,8 @@ export const FlashcardsView: React.FC = () => {
       list = words.filter((w) => isWordDueToday(w));
     } else if (targetMode === 'category') {
       list = words.filter((w) => w.categoryId === catId);
-    } else if (targetMode === 'tag') {
-      list = words.filter((w) => w.tagIds.includes(tId));
+    } else if (targetMode === 'wordType') {
+      list = words.filter((w) => w.wordType === wType);
     } else if (targetMode === 'unlearned') {
       list = words.filter((w) => w.status !== 'learned');
     } else if (targetMode === 'hard') {
@@ -106,19 +109,19 @@ export const FlashcardsView: React.FC = () => {
     return list;
   };
 
-  // Handle direct launches from Dashboard / Categories / Tags
+  // Handle direct launches from Dashboard / Categories
   useEffect(() => {
     if (!flashcardLaunch) return;
     const targetMode = flashcardLaunch.mode;
     const catId = flashcardLaunch.categoryId || categories[0]?.id || '';
-    const tId = flashcardLaunch.tagId || tags[0]?.id || '';
+    const wType = flashcardLaunch.wordType || selectedWordType;
 
     setMode(targetMode);
     if (flashcardLaunch.categoryId) setSelectedCategoryId(flashcardLaunch.categoryId);
-    if (flashcardLaunch.tagId) setSelectedTagId(flashcardLaunch.tagId);
+    if (flashcardLaunch.wordType) setSelectedWordType(flashcardLaunch.wordType);
 
     if (flashcardLaunch.autoStart) {
-      const generated = buildDeckForMode(targetMode, catId, tId);
+      const generated = buildDeckForMode(targetMode, catId, wType);
       if (generated.length > 0) {
         setDeck(generated);
         setCurrentIndex(0);
@@ -133,9 +136,9 @@ export const FlashcardsView: React.FC = () => {
   }, [flashcardLaunch]);
 
   const previewDeck = useMemo(
-    () => buildDeckForMode(mode, selectedCategoryId, selectedTagId),
+    () => buildDeckForMode(mode, selectedCategoryId, selectedWordType),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [mode, selectedCategoryId, selectedTagId, words]
+    [mode, selectedCategoryId, selectedWordType, words]
   );
 
   const startSession = (customDeck?: Word[]) => {
@@ -353,9 +356,6 @@ export const FlashcardsView: React.FC = () => {
   if (isStudying && currentCard) {
     const progressPct = Math.round(((currentIndex + 1) / deck.length) * 100);
     const catName = currentCard.categoryId ? categoryMap.get(currentCard.categoryId) : null;
-    const tagNames = currentCard.tagIds
-      .map((id) => tagMap.get(id))
-      .filter((n): n is string => Boolean(n));
 
     return (
       <div className="max-w-2xl mx-auto space-y-5">
@@ -415,14 +415,6 @@ export const FlashcardsView: React.FC = () => {
                     <>
                       {currentCard.wordType !== 'Other' && <span className="mx-1.5">·</span>}
                       <span>{catName}</span>
-                    </>
-                  )}
-                  {tagNames.length > 0 && (
-                    <>
-                      {(currentCard.wordType !== 'Other' || catName) && (
-                        <span className="mx-1.5">·</span>
-                      )}
-                      <span>{tagNames.map((t) => `#${t}`).join(' ')}</span>
                     </>
                   )}
                 </div>
@@ -650,10 +642,10 @@ export const FlashcardsView: React.FC = () => {
       count: words.filter((w) => w.categoryId === selectedCategoryId).length,
     },
     {
-      id: 'tag',
-      title: 'Belirli Bir Etiket',
-      desc: 'Seçtiğin etikete sahip kelimeleri çalış.',
-      count: words.filter((w) => w.tagIds.includes(selectedTagId)).length,
+      id: 'wordType',
+      title: 'Kelime Türüne Göre Çalış',
+      desc: 'Seçtiğin kelime türüne (İsim, Fiil, Sıfat vb.) ait kayıtlı kelimeleri çalış.',
+      count: wordTypeCounts.get(selectedWordType) || 0,
     },
     {
       id: 'random',
@@ -702,7 +694,7 @@ export const FlashcardsView: React.FC = () => {
         })}
       </div>
 
-      {/* Category or Tag Selector when needed */}
+      {/* Category or Word Type Selector when needed */}
       {mode === 'category' && (
         <div className="rounded-2xl bg-white border border-[#E3ECF8] p-4 max-w-md">
           <label htmlFor="flashcard-category-select" className="block text-xs font-semibold text-[#0F172A] mb-1.5">
@@ -724,24 +716,39 @@ export const FlashcardsView: React.FC = () => {
         </div>
       )}
 
-      {mode === 'tag' && (
-        <div className="rounded-2xl bg-white border border-[#E3ECF8] p-4 max-w-md">
-          <label htmlFor="flashcard-tag-select" className="block text-xs font-semibold text-[#0F172A] mb-1.5">
-            Etiket Seç
-          </label>
-          <select
-            id="flashcard-tag-select"
-            value={selectedTagId}
-            onChange={(e) => setSelectedTagId(e.target.value)}
-            className="w-full rounded-xl border border-[#E3ECF8] bg-[#F5F8FD] px-3 py-2.5 text-sm text-[#0F172A] focus:outline-none focus:border-[#1D5CE5] min-h-[44px]"
-          >
-            {tags.length === 0 && <option value="">Etiket bulunamadı</option>}
-            {tags.map((t) => (
-              <option key={t.id} value={t.id}>
-                #{t.name}
-              </option>
-            ))}
-          </select>
+      {mode === 'wordType' && (
+        <div className="rounded-2xl bg-white border border-[#E3ECF8] p-4 sm:p-5 space-y-3">
+          <div>
+            <h2 className="text-xs font-semibold text-[#0F172A]">
+              Kelime Türü Seç
+            </h2>
+            <p className="text-xs text-[#64748B] mt-0.5">
+              Kart çalışmasında yalnızca seçili türe ait kayıtlı kelimeler gösterilir.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+            {WORD_TYPES.map((wt) => {
+              const active = selectedWordType === wt.value;
+              const count = wordTypeCounts.get(wt.value) || 0;
+              return (
+                <button
+                  key={wt.value}
+                  type="button"
+                  onClick={() => setSelectedWordType(wt.value)}
+                  className={`flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-left transition-colors min-h-[44px] ${
+                    active
+                      ? 'bg-[#EAF1FF] border-[#1D5CE5] text-[#1446B8]'
+                      : 'bg-[#F5F8FD] border-[#E3ECF8] text-[#0F172A] hover:border-[#1D5CE5]/40'
+                  }`}
+                >
+                  <span className="text-xs sm:text-sm font-semibold truncate">{wt.label}</span>
+                  <span className="font-mono text-xs font-semibold tabular-nums shrink-0 text-[#1446B8]">
+                    {count} kart
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       )}
 

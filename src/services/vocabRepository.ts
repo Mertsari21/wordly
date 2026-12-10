@@ -4,7 +4,6 @@ import type {
   Category,
   ReviewRating,
   StudyLog,
-  Tag,
   UserProfile,
   Word,
   WorkspaceSnapshot,
@@ -108,7 +107,6 @@ export function loadLocalWorkspace(userId: string): WorkspaceSnapshot {
         return {
           profile: parsed.profile || profile,
           categories: Array.isArray(parsed.categories) ? parsed.categories : [],
-          tags: Array.isArray(parsed.tags) ? parsed.tags : [],
           words: parsed.words,
           studyLogs: Array.isArray(parsed.studyLogs) ? parsed.studyLogs : [],
         };
@@ -190,15 +188,10 @@ export async function loadSupabaseWorkspace(
     createdAt: profileRow?.created_at || new Date().toISOString(),
   };
 
-  // 2. Fetch categories, tags, words, word_tags, study_logs
-  const [catRes, tagRes, wordRes, wtRes, logRes] = await Promise.all([
+  // 2. Fetch categories, words, study_logs
+  const [catRes, wordRes, logRes] = await Promise.all([
     supabase
       .from('categories')
-      .select('*')
-      .eq('user_id', userId)
-      .order('created_at', { ascending: true }),
-    supabase
-      .from('tags')
       .select('*')
       .eq('user_id', userId)
       .order('created_at', { ascending: true }),
@@ -207,7 +200,6 @@ export async function loadSupabaseWorkspace(
       .select('*')
       .eq('user_id', userId)
       .order('created_at', { ascending: false }),
-    supabase.from('word_tags').select('*').eq('user_id', userId),
     supabase
       .from('study_logs')
       .select('*')
@@ -215,27 +207,18 @@ export async function loadSupabaseWorkspace(
       .order('studied_at', { ascending: false }),
   ]);
 
-  if (catRes.error || tagRes.error || wordRes.error || wtRes.error || logRes.error) {
-    const firstErr =
-      catRes.error || tagRes.error || wordRes.error || wtRes.error || logRes.error;
+  if (catRes.error || wordRes.error || logRes.error) {
+    const firstErr = catRes.error || wordRes.error || logRes.error;
     throw new Error(firstErr?.message || 'Bulut verileri yüklenemedi.');
   }
 
   const categoriesData = catRes.data || [];
-  const tagsData = tagRes.data || [];
   const wordsData = wordRes.data || [];
 
   // First-time Supabase user (no errors, genuinely empty workspace): seed starter vocabulary once
-  if (categoriesData.length === 0 && tagsData.length === 0 && wordsData.length === 0) {
+  if (categoriesData.length === 0 && wordsData.length === 0) {
     const seed = createSeedWorkspace(profile);
     return seedSupabaseForUser(userId, profile, seed);
-  }
-
-  const wordTagMap = new Map<string, string[]>();
-  for (const row of wtRes.data || []) {
-    const existing = wordTagMap.get(row.word_id) || [];
-    existing.push(row.tag_id);
-    wordTagMap.set(row.word_id, existing);
   }
 
   const categories: Category[] = categoriesData.map((c) => ({
@@ -245,14 +228,6 @@ export async function loadSupabaseWorkspace(
     description: c.description || '',
     color: c.color || '#1D5CE5',
     createdAt: c.created_at,
-  }));
-
-  const tags: Tag[] = tagsData.map((t) => ({
-    id: t.id,
-    userId: t.user_id,
-    name: t.name,
-    color: t.color || '#1D5CE5',
-    createdAt: t.created_at,
   }));
 
   const words: Word[] = wordsData.map((w) => ({
@@ -265,7 +240,6 @@ export async function loadSupabaseWorkspace(
     exampleTr: w.example_tr || '',
     note: w.note || '',
     categoryId: w.category_id,
-    tagIds: wordTagMap.get(w.id) || [],
     status: w.status,
     repetitions: w.repetitions,
     easeFactor: Number(w.ease_factor),
@@ -287,7 +261,7 @@ export async function loadSupabaseWorkspace(
     studiedAt: l.studied_at,
   }));
 
-  return { profile, categories, tags, words, studyLogs };
+  return { profile, categories, words, studyLogs };
 }
 
 async function seedSupabaseForUser(
@@ -318,26 +292,6 @@ async function seedSupabaseForUser(
     if (error) throw new Error(error.message);
   }
 
-  const tagIdMap = new Map<string, string>();
-  const tags: Tag[] = seed.tags.map((t) => {
-    const newId = createEntityId('tag');
-    tagIdMap.set(t.id, newId);
-    return { ...t, id: newId, userId };
-  });
-
-  if (tags.length > 0) {
-    const { error } = await supabase.from('tags').insert(
-      tags.map((t) => ({
-        id: t.id,
-        user_id: userId,
-        name: t.name,
-        color: t.color,
-        created_at: t.createdAt,
-      }))
-    );
-    if (error) throw new Error(error.message);
-  }
-
   const wordIdMap = new Map<string, string>();
   const words: Word[] = seed.words.map((w) => {
     const newId = createEntityId('word');
@@ -347,9 +301,6 @@ async function seedSupabaseForUser(
       id: newId,
       userId,
       categoryId: w.categoryId ? catIdMap.get(w.categoryId) || null : null,
-      tagIds: w.tagIds
-        .map((tid) => tagIdMap.get(tid))
-        .filter((tid): tid is string => Boolean(tid)),
     };
   });
 
@@ -379,19 +330,6 @@ async function seedSupabaseForUser(
       }))
     );
     if (wordsErr) throw new Error(wordsErr.message);
-
-    const wordTagRows = words.flatMap((w) =>
-      w.tagIds.map((tagId) => ({
-        word_id: w.id,
-        tag_id: tagId,
-        user_id: userId,
-      }))
-    );
-
-    if (wordTagRows.length > 0) {
-      const { error: wtErr } = await supabase.from('word_tags').insert(wordTagRows);
-      if (wtErr) throw new Error(wtErr.message);
-    }
   }
 
   const studyLogs: StudyLog[] = seed.studyLogs
@@ -420,7 +358,7 @@ async function seedSupabaseForUser(
     if (logErr) throw new Error(logErr.message);
   }
 
-  return { profile, categories, tags, words, studyLogs };
+  return { profile, categories, words, studyLogs };
 }
 
 export async function persistWorkspaceReplaceSupabase(
@@ -433,14 +371,8 @@ export async function persistWorkspaceReplaceSupabase(
   const { error: delLogsErr } = await supabase.from('study_logs').delete().eq('user_id', userId);
   if (delLogsErr) throw new Error(delLogsErr.message);
 
-  const { error: delWtErr } = await supabase.from('word_tags').delete().eq('user_id', userId);
-  if (delWtErr) throw new Error(delWtErr.message);
-
   const { error: delWordsErr } = await supabase.from('words').delete().eq('user_id', userId);
   if (delWordsErr) throw new Error(delWordsErr.message);
-
-  const { error: delTagsErr } = await supabase.from('tags').delete().eq('user_id', userId);
-  if (delTagsErr) throw new Error(delTagsErr.message);
 
   const { error: delCatsErr } = await supabase.from('categories').delete().eq('user_id', userId);
   if (delCatsErr) throw new Error(delCatsErr.message);
@@ -477,17 +409,6 @@ export async function persistWordCreate(
       updated_at: word.updatedAt,
     });
     if (wordError) throw new Error(wordError.message);
-
-    if (word.tagIds.length > 0) {
-      const { error: wtError } = await supabase.from('word_tags').insert(
-        word.tagIds.map((tagId) => ({
-          word_id: word.id,
-          tag_id: tagId,
-          user_id: userId,
-        }))
-      );
-      if (wtError) throw new Error(wtError.message);
-    }
   }
 }
 
@@ -523,18 +444,6 @@ export async function persistWordsBulkCreate(
 
     const { error: wordsErr } = await supabase.from('words').insert(wordRows);
     if (wordsErr) throw new Error(wordsErr.message);
-
-    const tagRows = words.flatMap((word) =>
-      word.tagIds.map((tagId) => ({
-        word_id: word.id,
-        tag_id: tagId,
-        user_id: userId,
-      }))
-    );
-    if (tagRows.length > 0) {
-      const { error: wtErr } = await supabase.from('word_tags').insert(tagRows);
-      if (wtErr) throw new Error(wtErr.message);
-    }
   }
 }
 
@@ -568,24 +477,6 @@ export async function persistWordUpdate(
       .eq('id', word.id)
       .eq('user_id', userId);
     if (updateErr) throw new Error(updateErr.message);
-
-    const { error: delWtErr } = await supabase
-      .from('word_tags')
-      .delete()
-      .eq('word_id', word.id)
-      .eq('user_id', userId);
-    if (delWtErr) throw new Error(delWtErr.message);
-
-    if (word.tagIds.length > 0) {
-      const { error: insWtErr } = await supabase.from('word_tags').insert(
-        word.tagIds.map((tagId) => ({
-          word_id: word.id,
-          tag_id: tagId,
-          user_id: userId,
-        }))
-      );
-      if (insWtErr) throw new Error(insWtErr.message);
-    }
   }
 }
 
@@ -656,56 +547,6 @@ export async function persistCategoryDelete(
   }
 }
 
-export async function persistTagCreate(
-  mode: 'local' | 'supabase',
-  userId: string,
-  tag: Tag
-): Promise<void> {
-  if (mode === 'supabase' && isSupabaseConfigured && supabase) {
-    const { error } = await supabase.from('tags').insert({
-      id: tag.id,
-      user_id: userId,
-      name: tag.name,
-      color: tag.color,
-      created_at: tag.createdAt,
-    });
-    if (error) throw new Error(error.message);
-  }
-}
-
-export async function persistTagUpdate(
-  mode: 'local' | 'supabase',
-  userId: string,
-  tag: Tag
-): Promise<void> {
-  if (mode === 'supabase' && isSupabaseConfigured && supabase) {
-    const { error } = await supabase
-      .from('tags')
-      .update({
-        name: tag.name,
-        color: tag.color,
-      })
-      .eq('id', tag.id)
-      .eq('user_id', userId);
-    if (error) throw new Error(error.message);
-  }
-}
-
-export async function persistTagDelete(
-  mode: 'local' | 'supabase',
-  userId: string,
-  tagId: string
-): Promise<void> {
-  if (mode === 'supabase' && isSupabaseConfigured && supabase) {
-    const { error } = await supabase
-      .from('tags')
-      .delete()
-      .eq('id', tagId)
-      .eq('user_id', userId);
-    if (error) throw new Error(error.message);
-  }
-}
-
 export async function persistReview(
   mode: 'local' | 'supabase',
   userId: string,
@@ -770,7 +611,6 @@ export function buildNewWord(
     exampleTr: string;
     note: string;
     categoryId: string | null;
-    tagIds: string[];
     status: Word['status'];
   }
 ): Word {
@@ -785,7 +625,6 @@ export function buildNewWord(
     exampleTr: input.exampleTr.trim(),
     note: input.note.trim(),
     categoryId: input.categoryId,
-    tagIds: input.tagIds,
     status: input.status,
     repetitions: input.status === 'learned' ? 2 : input.status === 'learning' ? 1 : 0,
     easeFactor: 2.5,
@@ -828,19 +667,6 @@ export function createCategoryEntity(
     userId,
     name: input.name.trim(),
     description: input.description.trim(),
-    color: input.color,
-    createdAt: new Date().toISOString(),
-  };
-}
-
-export function createTagEntity(
-  userId: string,
-  input: { name: string; color: string }
-): Tag {
-  return {
-    id: createEntityId('tag'),
-    userId,
-    name: input.name.trim(),
     color: input.color,
     createdAt: new Date().toISOString(),
   };

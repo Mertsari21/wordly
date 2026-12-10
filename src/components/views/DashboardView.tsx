@@ -14,7 +14,6 @@ import {
   Play,
   Plus,
   Sparkles,
-  Tag as TagIcon,
   Volume2,
   Zap,
 } from 'lucide-react';
@@ -62,7 +61,6 @@ export const DashboardView: React.FC = () => {
     profile,
     words,
     categories,
-    tags,
     studyLogs,
     setActiveView,
     setNotebookFilterCategoryId,
@@ -346,7 +344,7 @@ export const DashboardView: React.FC = () => {
       </button>
 
       {/* Compact Learning Breakdown & Quick Links */}
-      <section className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+      <section className="grid grid-cols-2 sm:grid-cols-3 gap-3">
         <div className="rounded-2xl bg-white border border-[#E3ECF8] px-3.5 py-3 shadow-[0_4px_14px_-6px_rgba(23,67,165,0.05)]">
           <p className="text-[11px] font-medium text-[#64748B]">Öğrenilen</p>
           <p className="mt-1 font-mono text-lg sm:text-xl font-bold text-[#059669] tabular-nums">
@@ -363,22 +361,8 @@ export const DashboardView: React.FC = () => {
 
         <button
           type="button"
-          onClick={() => setActiveView('tags')}
-          className="rounded-2xl bg-white border border-[#E3ECF8] px-3.5 py-3 shadow-[0_4px_14px_-6px_rgba(23,67,165,0.05)] hover:border-[#BFD4FA] text-left transition-colors"
-        >
-          <div className="flex items-center justify-between gap-1">
-            <p className="text-[11px] font-medium text-[#64748B]">Etiketler</p>
-            <TagIcon className="w-3.5 h-3.5 text-[#1D5CE5]" />
-          </div>
-          <p className="mt-1 font-mono text-lg sm:text-xl font-bold text-[#0F172A] tabular-nums">
-            {tags.length}
-          </p>
-        </button>
-
-        <button
-          type="button"
           onClick={() => setActiveView('stats')}
-          className="rounded-2xl bg-white border border-[#E3ECF8] px-3.5 py-3 shadow-[0_4px_14px_-6px_rgba(23,67,165,0.05)] hover:border-[#BFD4FA] text-left transition-colors"
+          className="col-span-2 sm:col-span-1 rounded-2xl bg-white border border-[#E3ECF8] px-3.5 py-3 shadow-[0_4px_14px_-6px_rgba(23,67,165,0.05)] hover:border-[#BFD4FA] text-left transition-colors"
         >
           <div className="flex items-center justify-between gap-1">
             <p className="text-[11px] font-medium text-[#64748B]">İstatistikler</p>

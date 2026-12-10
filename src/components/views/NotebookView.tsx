@@ -22,11 +22,8 @@ export const NotebookView: React.FC = () => {
   const {
     words,
     categories,
-    tags,
     notebookFilterCategoryId,
     setNotebookFilterCategoryId,
-    notebookFilterTagId,
-    setNotebookFilterTagId,
     openAddWordModal,
     openEditWordModal,
     deleteWord,
@@ -45,17 +42,12 @@ export const NotebookView: React.FC = () => {
     [categories]
   );
 
-  const tagMap = useMemo(() => new Map(tags.map((t) => [t.id, t])), [tags]);
-
   const filteredWords = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
 
     const filtered = words.filter((word) => {
       if (statusFilter !== 'all' && word.status !== statusFilter) return false;
       if (notebookFilterCategoryId !== 'all' && word.categoryId !== notebookFilterCategoryId) {
-        return false;
-      }
-      if (notebookFilterTagId !== 'all' && !word.tagIds.includes(notebookFilterTagId)) {
         return false;
       }
 
@@ -88,7 +80,6 @@ export const NotebookView: React.FC = () => {
     searchQuery,
     statusFilter,
     notebookFilterCategoryId,
-    notebookFilterTagId,
     sortBy,
   ]);
 
@@ -102,14 +93,12 @@ export const NotebookView: React.FC = () => {
   const hasActiveFilters =
     searchQuery.trim() !== '' ||
     statusFilter !== 'all' ||
-    notebookFilterCategoryId !== 'all' ||
-    notebookFilterTagId !== 'all';
+    notebookFilterCategoryId !== 'all';
 
   const clearFilters = () => {
     setSearchQuery('');
     setStatusFilter('all');
     setNotebookFilterCategoryId('all');
-    setNotebookFilterTagId('all');
     setVisibleCount(NOTEBOOK_PAGE_SIZE);
   };
 
@@ -132,7 +121,6 @@ export const NotebookView: React.FC = () => {
             openAddWordModal({
               categoryId:
                 notebookFilterCategoryId !== 'all' ? notebookFilterCategoryId : undefined,
-              tagIds: notebookFilterTagId !== 'all' ? [notebookFilterTagId] : undefined,
             })
           }
           className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#1D5CE5] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#1446B8] transition-colors min-h-[44px] whitespace-nowrap"
@@ -166,9 +154,7 @@ export const NotebookView: React.FC = () => {
               onClick={() => setShowMobileFilters((v) => !v)}
               aria-label="Filtreleri aç/kapat"
               className={`md:hidden inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2.5 text-xs font-semibold min-h-[44px] shrink-0 transition-colors ${
-                showMobileFilters ||
-                notebookFilterCategoryId !== 'all' ||
-                notebookFilterTagId !== 'all'
+                showMobileFilters || notebookFilterCategoryId !== 'all'
                   ? 'border-[#1D5CE5] bg-[#EAF1FF] text-[#1446B8]'
                   : 'border-[#E3ECF8] bg-[#F5F8FD] text-[#0F172A]'
               }`}
@@ -179,7 +165,7 @@ export const NotebookView: React.FC = () => {
           </div>
 
           {/* Category Select */}
-          <div className={`md:col-span-3 ${showMobileFilters ? 'block' : 'hidden md:block'}`}>
+          <div className={`md:col-span-4 ${showMobileFilters ? 'block' : 'hidden md:block'}`}>
             <select
               aria-label="Kategoriye göre filtrele"
               value={notebookFilterCategoryId}
@@ -198,28 +184,8 @@ export const NotebookView: React.FC = () => {
             </select>
           </div>
 
-          {/* Tag Select */}
-          <div className={`md:col-span-2 ${showMobileFilters ? 'block' : 'hidden md:block'}`}>
-            <select
-              aria-label="Etikete göre filtrele"
-              value={notebookFilterTagId}
-              onChange={(e) => {
-                setNotebookFilterTagId(e.target.value);
-                setVisibleCount(NOTEBOOK_PAGE_SIZE);
-              }}
-              className="w-full rounded-xl border border-[#E3ECF8] bg-[#F5F8FD] px-3 py-2.5 text-sm text-[#0F172A] focus:outline-none focus:border-[#1D5CE5] focus:bg-white min-h-[44px]"
-            >
-              <option value="all">Tüm Etiketler</option>
-              {tags.map((tag) => (
-                <option key={tag.id} value={tag.id}>
-                  {tag.name}
-                </option>
-              ))}
-            </select>
-          </div>
-
           {/* Sort Select */}
-          <div className={`md:col-span-2 ${showMobileFilters ? 'block' : 'hidden md:block'}`}>
+          <div className={`md:col-span-3 ${showMobileFilters ? 'block' : 'hidden md:block'}`}>
             <select
               aria-label="Sıralama"
               value={sortBy}
@@ -288,9 +254,6 @@ export const NotebookView: React.FC = () => {
         <div className="grid grid-cols-1 gap-3.5">
           {visibleWords.map((word) => {
             const category = word.categoryId ? categoryMap.get(word.categoryId) : undefined;
-            const wordTags = word.tagIds
-              .map((tid) => tagMap.get(tid))
-              .filter((t): t is NonNullable<typeof t> => Boolean(t));
 
             const statusTextClass =
               word.status === 'learned'
@@ -400,36 +363,6 @@ export const NotebookView: React.FC = () => {
                   </p>
                 )}
 
-                {/* Interactive Tag Filter Links */}
-                {wordTags.length > 0 && (
-                  <div className="mt-3 flex flex-wrap items-center gap-2">
-                    {wordTags.map((tag) => {
-                      const isFiltered = notebookFilterTagId === tag.id;
-                      return (
-                        <button
-                          key={tag.id}
-                          type="button"
-                          onClick={() =>
-                            setNotebookFilterTagId(isFiltered ? 'all' : tag.id)
-                          }
-                          className={`inline-flex items-center gap-1.5 text-xs font-medium rounded-lg px-2.5 py-1 transition-colors min-h-[32px] ${
-                            isFiltered
-                              ? 'bg-[#1D5CE5] text-white'
-                              : 'bg-[#F5F8FD] text-[#475569] hover:bg-[#EAF1FF] hover:text-[#1446B8]'
-                          }`}
-                        >
-                          <span
-                            className="w-1.5 h-1.5 rounded-full shrink-0"
-                            style={{
-                              backgroundColor: isFiltered ? '#FFFFFF' : tag.color,
-                            }}
-                          />
-                          <span>#{tag.name}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
               </article>
             );
           })}
