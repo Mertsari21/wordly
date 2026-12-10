@@ -1,8 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   BookOpen,
   Check,
   CheckSquare,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Layers,
@@ -11,6 +13,7 @@ import {
   Sparkles,
   Square,
   Volume2,
+  X,
 } from 'lucide-react';
 import { useVocab, type WordInput } from '../../context/VocabContext';
 import {
@@ -44,11 +47,58 @@ export const WordBank1000View: React.FC = () => {
 
   // Target Category for newly auto-added words
   const [targetCategoryId, setTargetCategoryId] = useState<string>('');
+  const [isCategoryPickerOpen, setIsCategoryPickerOpen] = useState(false);
+  const [draftCategoryId, setDraftCategoryId] = useState<string>('');
 
   // Multi-select & Feedback
   const [selectedWords, setSelectedWords] = useState<Set<string>>(new Set());
   const [isAdding, setIsAdding] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isCategoryPickerOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsCategoryPickerOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isCategoryPickerOpen]);
+
+  useEffect(() => {
+    if (!isCategoryPickerOpen) return;
+    const scrollY = window.scrollY;
+    const html = document.documentElement;
+    const body = document.body;
+
+    const prevHtmlOverflow = html.style.overflow;
+    const prevBodyOverflow = body.style.overflow;
+    const prevBodyPosition = body.style.position;
+    const prevBodyTop = body.style.top;
+    const prevBodyLeft = body.style.left;
+    const prevBodyRight = body.style.right;
+    const prevBodyWidth = body.style.width;
+
+    html.style.overflow = 'hidden';
+    body.style.overflow = 'hidden';
+    body.style.position = 'fixed';
+    body.style.top = `-${scrollY}px`;
+    body.style.left = '0';
+    body.style.right = '0';
+    body.style.width = '100%';
+
+    return () => {
+      html.style.overflow = prevHtmlOverflow;
+      body.style.overflow = prevBodyOverflow;
+      body.style.position = prevBodyPosition;
+      body.style.top = prevBodyTop;
+      body.style.left = prevBodyLeft;
+      body.style.right = prevBodyRight;
+      body.style.width = prevBodyWidth;
+      window.scrollTo(0, scrollY);
+    };
+  }, [isCategoryPickerOpen]);
 
   const existingWordSet = useMemo(() => {
     const set = new Set<string>();
@@ -113,6 +163,21 @@ export const WordBank1000View: React.FC = () => {
     [filteredEntries, existingWordSet]
   );
 
+  const selectedTargetCategory = useMemo(
+    () => categories.find((c) => c.id === targetCategoryId) || null,
+    [categories, targetCategoryId]
+  );
+
+  const openCategoryPicker = () => {
+    setDraftCategoryId(selectedTargetCategory ? selectedTargetCategory.id : '');
+    setIsCategoryPickerOpen(true);
+  };
+
+  const confirmCategoryPicker = () => {
+    setTargetCategoryId(draftCategoryId);
+    setIsCategoryPickerOpen(false);
+  };
+
   const buildWordInput = (item: CommonWordEntry): WordInput => ({
     english: item.english,
     turkish: item.turkish,
@@ -120,7 +185,7 @@ export const WordBank1000View: React.FC = () => {
     exampleEn: item.exampleEn,
     exampleTr: item.exampleTr,
     note: `En sık kullanılan 1000 kelime (#${item.rank} · ${item.level})`,
-    categoryId: targetCategoryId || null,
+    categoryId: selectedTargetCategory ? selectedTargetCategory.id : null,
     status: 'new',
   });
 
@@ -237,26 +302,36 @@ export const WordBank1000View: React.FC = () => {
         </div>
 
         {/* Auto-Add Target Category */}
-        <div className="pt-2 border-t border-[#EEF3FB] flex flex-col md:flex-row md:items-center gap-3 text-xs">
-          <div className="flex items-center gap-2">
+        <div className="pt-2 border-t border-[#EEF3FB] flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 text-xs">
+          <div className="flex items-center gap-2 shrink-0">
             <Layers className="w-4 h-4 text-[#1D5CE5] shrink-0" />
-            <label htmlFor="bank-target-cat" className="font-semibold text-[#0F172A] whitespace-nowrap">
+            <span className="font-semibold text-[#0F172A] whitespace-nowrap">
               Eklenecek Kategori:
-            </label>
-            <select
-              id="bank-target-cat"
-              value={targetCategoryId}
-              onChange={(e) => setTargetCategoryId(e.target.value)}
-              className="rounded-xl border border-[#E3ECF8] bg-[#F5F8FD] px-3 py-1.5 text-xs font-medium text-[#0F172A] focus:outline-none focus:border-[#1D5CE5] min-h-[38px]"
-            >
-              <option value="">Kategorisiz (Genel)</option>
-              {categories.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
+            </span>
           </div>
+
+          <button
+            type="button"
+            onClick={openCategoryPicker}
+            aria-haspopup="dialog"
+            aria-expanded={isCategoryPickerOpen}
+            className="w-full sm:w-auto sm:min-w-[220px] sm:max-w-xs min-w-0 flex items-center justify-between gap-2 rounded-xl border border-[#E3ECF8] bg-[#F5F8FD] px-3 py-2 text-xs font-medium text-[#0F172A] hover:border-[#BFD4FA] hover:bg-white focus:outline-none focus:border-[#1D5CE5] transition-colors min-h-[44px]"
+          >
+            <span className="flex items-center gap-2 min-w-0">
+              {selectedTargetCategory ? (
+                <>
+                  <span
+                    className="w-2.5 h-2.5 rounded-full shrink-0"
+                    style={{ backgroundColor: selectedTargetCategory.color }}
+                  />
+                  <span className="truncate">{selectedTargetCategory.name}</span>
+                </>
+              ) : (
+                <span className="truncate">Kategorisiz (Genel)</span>
+              )}
+            </span>
+            <ChevronDown className="w-4 h-4 text-[#64748B] shrink-0" />
+          </button>
         </div>
       </section>
 
@@ -540,6 +615,122 @@ export const WordBank1000View: React.FC = () => {
           </button>
         </div>
       )}
+
+      {/* Target Category Picker Modal */}
+      {isCategoryPickerOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[9998] flex items-end sm:items-center justify-center bg-[#0F172A]/45 backdrop-blur-xs sm:p-4 overscroll-none"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) {
+                setIsCategoryPickerOpen(false);
+              }
+            }}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="bank-cat-picker-title"
+              className="w-full sm:max-w-md max-h-[85dvh] grid grid-rows-[auto_minmax(0,1fr)_auto] rounded-t-3xl sm:rounded-2xl bg-white border border-[#E3ECF8] shadow-2xl overflow-hidden"
+            >
+              <div className="shrink-0">
+                <div className="sm:hidden flex justify-center pt-3 pb-1">
+                  <div className="w-10 h-1.5 rounded-full bg-[#D8D4C9]" />
+                </div>
+                <div className="flex items-center justify-between px-5 py-3.5 sm:py-4 border-b border-[#E3ECF8]">
+                  <div className="min-w-0 pr-2">
+                    <h2
+                      id="bank-cat-picker-title"
+                      className="text-base font-semibold text-[#0F172A]"
+                    >
+                      Eklenecek Kategoriyi Seç
+                    </h2>
+                    <p className="text-xs text-[#64748B] mt-0.5">
+                      Yeni eklenecek kelimeler bu kategoriye atanır
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsCategoryPickerOpen(false)}
+                    aria-label="Kapat"
+                    className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-[#475569] hover:bg-[#EEF3FB] transition-colors shrink-0"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="min-h-0 overflow-y-auto overscroll-contain touch-pan-y p-4 space-y-2">
+                <button
+                  type="button"
+                  onClick={() => setDraftCategoryId('')}
+                  className={`w-full flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left text-sm font-medium transition-colors min-h-[48px] ${
+                    draftCategoryId === ''
+                      ? 'border-[#1D5CE5] bg-[#EAF1FF] text-[#1446B8]'
+                      : 'border-[#E3ECF8] bg-[#F5F8FD] text-[#0F172A] hover:border-[#BFD4FA]'
+                  }`}
+                >
+                  <span className="truncate">Kategorisiz (Genel)</span>
+                  {draftCategoryId === '' && (
+                    <Check className="w-4 h-4 text-[#1D5CE5] shrink-0" />
+                  )}
+                </button>
+
+                {categories.map((cat) => {
+                  const selected = draftCategoryId === cat.id;
+                  return (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => setDraftCategoryId(cat.id)}
+                      className={`w-full flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left text-sm font-medium transition-colors min-h-[48px] ${
+                        selected
+                          ? 'border-[#1D5CE5] bg-[#EAF1FF] text-[#1446B8]'
+                          : 'border-[#E3ECF8] bg-[#F5F8FD] text-[#0F172A] hover:border-[#BFD4FA]'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <span
+                          className="w-3 h-3 rounded-full shrink-0"
+                          style={{ backgroundColor: cat.color }}
+                        />
+                        <span className="truncate">{cat.name}</span>
+                      </span>
+                      {selected && (
+                        <Check className="w-4 h-4 text-[#1D5CE5] shrink-0" />
+                      )}
+                    </button>
+                  );
+                })}
+
+                {categories.length === 0 && (
+                  <p className="text-xs text-[#64748B] text-center py-2">
+                    Henüz özel kategori oluşturulmamış.
+                  </p>
+                )}
+              </div>
+
+              <div className="shrink-0 px-5 py-3 sm:py-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-4 border-t border-[#E3ECF8] bg-white flex flex-row sm:justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setIsCategoryPickerOpen(false)}
+                  className="flex-1 sm:flex-initial px-4 py-2.5 rounded-xl border border-[#E3ECF8] bg-white text-sm font-medium text-[#0F172A] hover:bg-[#EEF3FB] transition-colors min-h-[44px]"
+                >
+                  İptal
+                </button>
+                <button
+                  type="button"
+                  onClick={confirmCategoryPicker}
+                  className="flex-1 sm:flex-initial px-5 py-2.5 rounded-xl bg-[#1D5CE5] text-sm font-semibold text-white hover:bg-[#1446B8] transition-colors min-h-[44px]"
+                >
+                  Seçimi Onayla
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

@@ -1,34 +1,54 @@
 import React, { useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
+  CheckSquare,
   Edit3,
+  FolderKanban,
+  Layers,
   Plus,
   RotateCcw,
   Search,
   SlidersHorizontal,
+  Square,
   Trash2,
   Volume2,
+  X,
 } from 'lucide-react';
 import { useVocab } from '../../context/VocabContext';
-import { LEARNING_STATUS_LABELS, type LearningStatus, type Word } from '../../types/vocab';
+import {
+  LEARNING_STATUS_LABELS,
+  WORD_TYPES,
+  type LearningStatus,
+  type Word,
+  type WordType,
+} from '../../types/vocab';
 import { formatNextReviewLabel, formatShortTurkishDate } from '../../utils/srs';
 import { speakEnglish } from '../../utils/speech';
 import { useActiveSpeech } from '../../hooks/useActiveSpeech';
+import { useOnlineStatus } from '../../hooks/useOnlineStatus';
 import { ConfirmDialog } from '../modals/ConfirmDialog';
 
 type SortOption = 'newest' | 'az' | 'za' | 'due';
+type PendingBulkAssign =
+  | { kind: 'category'; categoryId: string | null; label: string }
+  | { kind: 'wordType'; wordType: WordType; label: string };
 const NOTEBOOK_PAGE_SIZE = 50;
 
 export const NotebookView: React.FC = () => {
   const {
     words,
     categories,
+    storageMode,
     notebookFilterCategoryId,
     setNotebookFilterCategoryId,
     openAddWordModal,
     openEditWordModal,
+    updateWord,
     deleteWord,
+    clearOperationError,
   } = useVocab();
   const activeSpeechText = useActiveSpeech();
+  const isOnline = useOnlineStatus();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | LearningStatus>('all');
@@ -36,6 +56,17 @@ export const NotebookView: React.FC = () => {
   const [showMobileFilters, setShowMobileFilters] = useState(false);
   const [wordToDelete, setWordToDelete] = useState<Word | null>(null);
   const [visibleCount, setVisibleCount] = useState(NOTEBOOK_PAGE_SIZE);
+
+  // Bulk selection & assignment state
+  const [isSelectionMode, setIsSelectionMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [pickerKind, setPickerKind] = useState<'category' | 'wordType' | null>(null);
+  const [pendingAssign, setPendingAssign] = useState<PendingBulkAssign | null>(null);
+  const [isBulkAssigning, setIsBulkAssigning] = useState(false);
+  const [bulkFeedback, setBulkFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
 
   const categoryMap = useMemo(
     () => new Map(categories.map((c) => [c.id, c])),
@@ -102,8 +133,157 @@ export const NotebookView: React.FC = () => {
     setVisibleCount(NOTEBOOK_PAGE_SIZE);
   };
 
+  const selectedWords = useMemo(
+    () => words.filter((w) => selectedIds.has(w.id)),
+    [words, selectedIds]
+  );
+
+  const allVisibleSelected =
+    visibleWords.length > 0 && visibleWords.every((w) => selectedIds.has(w.id));
+
+  const toggleWordSelection = (wordId: string) => {
+    if (isBulkAssigning) return;
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(wordId)) {
+        next.delete(wordId);
+      } else {
+        next.add(wordId);
+      }
+      return next;
+    });
+  };
+
+  const selectAllVisible = () => {
+    if (isBulkAssigning || visibleWords.length === 0) return;
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      for (const word of visibleWords) {
+        next.add(word.id);
+      }
+      return next;
+    });
+  };
+
+  const clearSelection = () => {
+    if (isBulkAssigning) return;
+    setSelectedIds(new Set());
+  };
+
+  const cancelSelectionMode = () => {
+    if (isBulkAssigning) return;
+    setIsSelectionMode(false);
+    setSelectedIds(new Set());
+    setPickerKind(null);
+    setPendingAssign(null);
+  };
+
+  const handleToggleSelectionMode = () => {
+    if (isBulkAssigning) return;
+    setBulkFeedback(null);
+    if (isSelectionMode) {
+      cancelSelectionMode();
+    } else {
+      setIsSelectionMode(true);
+    }
+  };
+
+  const isOfflineInSupabase =
+    storageMode === 'supabase' &&
+    (!isOnline || (typeof navigator !== 'undefined' && navigator.onLine === false));
+
+  const showOfflineBulkError = (targetCount: number) => {
+    clearOperationError();
+    setBulkFeedback({
+      type: 'error',
+      message: `İnternet bağlantısı yok. Çevrimdışıyken bulut verilerinde toplu atama yapılamaz. 0 / ${targetCount} kelime güncellendi. Seçimin korundu.`,
+    });
+  };
+
+  const handleOpenPicker = (kind: 'category' | 'wordType') => {
+    if (isBulkAssigning) return;
+    if (isOfflineInSupabase) {
+      showOfflineBulkError(selectedWords.length);
+      return;
+    }
+    setPickerKind(kind);
+  };
+
+  const handleConfirmBulkAssign = async () => {
+    if (!pendingAssign || isBulkAssigning) return;
+    const targets = words.filter((w) => selectedIds.has(w.id));
+    if (targets.length === 0) {
+      setPendingAssign(null);
+      return;
+    }
+
+    if (isOfflineInSupabase) {
+      setPendingAssign(null);
+      showOfflineBulkError(targets.length);
+      return;
+    }
+
+    setIsBulkAssigning(true);
+    setBulkFeedback(null);
+    clearOperationError();
+    let updatedCount = 0;
+
+    try {
+      for (const word of targets) {
+        await updateWord(word.id, {
+          english: word.english,
+          turkish: word.turkish,
+          wordType:
+            pendingAssign.kind === 'wordType'
+              ? pendingAssign.wordType
+              : word.wordType,
+          exampleEn: word.exampleEn,
+          exampleTr: word.exampleTr,
+          note: word.note,
+          categoryId:
+            pendingAssign.kind === 'category'
+              ? pendingAssign.categoryId
+              : word.categoryId,
+          status: word.status,
+        });
+        updatedCount += 1;
+      }
+
+      const assignedLabel = pendingAssign.label;
+      const assignedKind = pendingAssign.kind;
+      setPendingAssign(null);
+      setSelectedIds(new Set());
+      setIsSelectionMode(false);
+      setBulkFeedback({
+        type: 'success',
+        message:
+          assignedKind === 'category'
+            ? `${updatedCount} kelime "${assignedLabel}" kategorisine atandı.`
+            : `${updatedCount} kelimenin türü "${assignedLabel}" olarak güncellendi.`,
+      });
+    } catch (err) {
+      clearOperationError();
+      setPendingAssign(null);
+      const reason = err instanceof Error ? err.message : 'Bilinmeyen bir hata oluştu.';
+      setBulkFeedback({
+        type: 'error',
+        message: `Atama tamamlanamadı (${reason}). ${updatedCount} / ${targets.length} kelime güncellendi. Seçimin korundu.`,
+      });
+    } finally {
+      setIsBulkAssigning(false);
+    }
+  };
+
   return (
-    <div className="space-y-5">
+    <div
+      className={`space-y-5 ${
+        selectedWords.length > 0
+          ? isOnline
+            ? 'pb-36 md:pb-24'
+            : 'pb-52 md:pb-24'
+          : ''
+      }`}
+    >
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
@@ -115,19 +295,36 @@ export const NotebookView: React.FC = () => {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() =>
-            openAddWordModal({
-              categoryId:
-                notebookFilterCategoryId !== 'all' ? notebookFilterCategoryId : undefined,
-            })
-          }
-          className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#1D5CE5] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#1446B8] transition-colors min-h-[44px] whitespace-nowrap"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Yeni Kelime Ekle</span>
-        </button>
+        <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            disabled={words.length === 0 || isBulkAssigning}
+            onClick={handleToggleSelectionMode}
+            className={`inline-flex items-center justify-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-semibold transition-colors min-h-[44px] whitespace-nowrap disabled:opacity-50 ${
+              isSelectionMode
+                ? 'border-[#1D5CE5] bg-[#EAF1FF] text-[#1446B8]'
+                : 'border-[#E3ECF8] bg-white text-[#0F172A] hover:bg-[#F5F8FD]'
+            }`}
+          >
+            <CheckSquare className="w-4 h-4" />
+            <span>{isSelectionMode ? 'Seçimi Kapat' : 'Seç'}</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={isBulkAssigning}
+            onClick={() =>
+              openAddWordModal({
+                categoryId:
+                  notebookFilterCategoryId !== 'all' ? notebookFilterCategoryId : undefined,
+              })
+            }
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#1D5CE5] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#1446B8] transition-colors min-h-[44px] whitespace-nowrap disabled:opacity-50"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Yeni Kelime Ekle</span>
+          </button>
+        </div>
       </div>
 
       {/* Search & Filter Panel */}
@@ -246,7 +443,55 @@ export const NotebookView: React.FC = () => {
             </button>
           )}
         </div>
+        {/* Selection Mode Helper Controls */}
+        {isSelectionMode && (
+          <div className="pt-3 border-t border-[#E6EEF9] flex flex-wrap items-center justify-between gap-2.5">
+            <span className="text-xs font-semibold text-[#1446B8] tabular-nums">
+              {selectedWords.length} kelime seçili
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={isBulkAssigning || visibleWords.length === 0 || allVisibleSelected}
+                onClick={selectAllVisible}
+                className="rounded-lg border border-[#E3ECF8] bg-[#F5F8FD] px-3 py-1.5 text-xs font-semibold text-[#0F172A] hover:bg-[#EAF1FF] hover:text-[#1446B8] disabled:opacity-50 transition-colors min-h-[36px]"
+              >
+                Görünenlerin tümünü seç
+              </button>
+              <button
+                type="button"
+                disabled={isBulkAssigning || selectedWords.length === 0}
+                onClick={clearSelection}
+                className="rounded-lg border border-[#E3ECF8] bg-white px-3 py-1.5 text-xs font-medium text-[#475569] hover:text-[#0F172A] hover:bg-[#F5F8FD] disabled:opacity-50 transition-colors min-h-[36px]"
+              >
+                Seçimi temizle
+              </button>
+            </div>
+          </div>
+        )}
       </section>
+
+      {/* Bulk Assignment Result Feedback */}
+      {bulkFeedback && (
+        <div
+          role={bulkFeedback.type === 'error' ? 'alert' : 'status'}
+          className={`rounded-2xl border px-4 py-3 flex items-center justify-between gap-3 text-xs sm:text-sm ${
+            bulkFeedback.type === 'error'
+              ? 'border-[#FECDD3] bg-[#FFF1F2] text-[#BE123C]'
+              : 'border-[#A7F3D0] bg-[#ECFDF5] text-[#047857]'
+          }`}
+        >
+          <span className="font-medium break-words">{bulkFeedback.message}</span>
+          <button
+            type="button"
+            onClick={() => setBulkFeedback(null)}
+            aria-label="Bildirimi kapat"
+            className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg hover:bg-black/5 shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {/* Words List */}
       {filteredWords.length > 0 ? (
@@ -254,6 +499,7 @@ export const NotebookView: React.FC = () => {
         <div className="grid grid-cols-1 gap-3.5">
           {visibleWords.map((word) => {
             const category = word.categoryId ? categoryMap.get(word.categoryId) : undefined;
+            const isSelected = isSelectionMode && selectedIds.has(word.id);
 
             const statusTextClass =
               word.status === 'learned'
@@ -265,9 +511,41 @@ export const NotebookView: React.FC = () => {
             return (
               <article
                 key={word.id}
-                className="rounded-2xl bg-white border border-[#E3ECF8] p-4 sm:p-5 shadow-[0_1px_3px_rgba(23,67,165,0.05)] hover:border-[#D3CFC4] transition-colors"
+                onClick={isSelectionMode ? () => toggleWordSelection(word.id) : undefined}
+                role={isSelectionMode ? 'button' : undefined}
+                tabIndex={isSelectionMode ? 0 : undefined}
+                aria-pressed={isSelectionMode ? isSelected : undefined}
+                onKeyDown={
+                  isSelectionMode
+                    ? (e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          toggleWordSelection(word.id);
+                        }
+                      }
+                    : undefined
+                }
+                className={`rounded-2xl border p-4 sm:p-5 shadow-[0_1px_3px_rgba(23,67,165,0.05)] transition-colors ${
+                  isSelectionMode ? 'cursor-pointer select-none' : ''
+                } ${
+                  isSelected
+                    ? 'bg-[#F5F8FF] border-[#1D5CE5] ring-1 ring-[#1D5CE5]/20'
+                    : 'bg-white border-[#E3ECF8] hover:border-[#D3CFC4]'
+                }`}
               >
                 <div className="flex items-start justify-between gap-3">
+                  {isSelectionMode && (
+                    <span
+                      aria-hidden="true"
+                      className="mt-1 shrink-0 text-[#64748B]"
+                    >
+                      {isSelected ? (
+                        <CheckSquare className="w-5 h-5 text-[#1D5CE5]" />
+                      ) : (
+                        <Square className="w-5 h-5" />
+                      )}
+                    </span>
+                  )}
                   <div className="min-w-0 flex-1">
                     {/* Word + Audio + Turkish */}
                     <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
@@ -276,7 +554,10 @@ export const NotebookView: React.FC = () => {
                       </h3>
                       <button
                         type="button"
-                        onClick={() => void speakEnglish(word.english, { mode: 'word' })}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void speakEnglish(word.english, { mode: 'word' });
+                        }}
                         aria-label={`${word.english} telaffuzunu dinle`}
                         className={`inline-flex items-center justify-center w-9 h-9 rounded-lg transition-colors align-middle shrink-0 ${
                           activeSpeechText === word.english.replace(/\s+/g, ' ').trim()
@@ -323,17 +604,25 @@ export const NotebookView: React.FC = () => {
                   <div className="flex items-center gap-1 shrink-0">
                     <button
                       type="button"
-                      onClick={() => openEditWordModal(word)}
+                      disabled={isBulkAssigning}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openEditWordModal(word);
+                      }}
                       aria-label={`${word.english} kelimesini düzenle`}
-                      className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-[#475569] hover:text-[#1D5CE5] hover:bg-[#EAF1FF] transition-colors"
+                      className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-[#475569] hover:text-[#1D5CE5] hover:bg-[#EAF1FF] transition-colors disabled:opacity-50"
                     >
                       <Edit3 className="w-4 h-4" />
                     </button>
                     <button
                       type="button"
-                      onClick={() => setWordToDelete(word)}
+                      disabled={isBulkAssigning}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setWordToDelete(word);
+                      }}
                       aria-label={`${word.english} kelimesini sil`}
-                      className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-[#475569] hover:text-[#E11D48] hover:bg-[#FFF1F2] transition-colors"
+                      className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-[#475569] hover:text-[#E11D48] hover:bg-[#FFF1F2] transition-colors disabled:opacity-50"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -423,11 +712,200 @@ export const NotebookView: React.FC = () => {
         confirmLabel="Evet, Sil"
         onConfirm={async () => {
           if (wordToDelete) {
-            await deleteWord(wordToDelete.id);
+            const deletedId = wordToDelete.id;
+            await deleteWord(deletedId);
+            setSelectedIds((prev) => {
+              if (!prev.has(deletedId)) return prev;
+              const next = new Set(prev);
+              next.delete(deletedId);
+              return next;
+            });
             setWordToDelete(null);
           }
         }}
         onCancel={() => setWordToDelete(null)}
+      />
+
+      {/* Floating Bulk Action Bar */}
+      {isSelectionMode && selectedWords.length > 0 && (
+        <div
+          className={`fixed ${
+            isOnline ? 'bottom-[76px]' : 'bottom-[132px]'
+          } md:bottom-5 inset-x-3 md:left-64 md:right-0 md:px-6 z-30 pointer-events-none`}
+        >
+          <div className="max-w-3xl mx-auto pointer-events-auto rounded-2xl bg-white/95 backdrop-blur-md border border-[#BFD4FA] px-4 py-3 shadow-[0_12px_32px_rgba(15,23,42,0.16)] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <span className="text-xs sm:text-sm font-semibold text-[#0F172A] tabular-nums">
+              {selectedWords.length} kelime seçili
+            </span>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={isBulkAssigning}
+                onClick={() => handleOpenPicker('category')}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#1D5CE5] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#1446B8] disabled:opacity-60 transition-colors min-h-[40px]"
+              >
+                <FolderKanban className="w-3.5 h-3.5 shrink-0" />
+                <span>Kategoriye ata</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={isBulkAssigning}
+                onClick={() => handleOpenPicker('wordType')}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#EAF1FF] px-3.5 py-2 text-xs font-semibold text-[#1446B8] hover:bg-[#DCE8FC] disabled:opacity-60 transition-colors min-h-[40px]"
+              >
+                <Layers className="w-3.5 h-3.5 shrink-0" />
+                <span>Kelime türüne ata</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={isBulkAssigning}
+                onClick={cancelSelectionMode}
+                className="inline-flex items-center justify-center rounded-xl border border-[#E3ECF8] bg-white px-3.5 py-2 text-xs font-medium text-[#475569] hover:text-[#0F172A] hover:bg-[#F5F8FD] disabled:opacity-50 transition-colors min-h-[40px]"
+              >
+                İptal
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Category or WordType Picker Modal */}
+      {pickerKind &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[9998] flex items-end sm:items-center justify-center bg-[#0F172A]/45 backdrop-blur-xs sm:p-4"
+            onClick={(e) => {
+              if (e.target === e.currentTarget && !isBulkAssigning) {
+                setPickerKind(null);
+              }
+            }}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="bulk-picker-title"
+              className="w-full sm:max-w-md max-h-[82dvh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-white border border-[#E3ECF8] shadow-2xl overflow-hidden"
+            >
+              <div className="flex items-center justify-between px-5 py-4 border-b border-[#E3ECF8] shrink-0">
+                <div>
+                  <h2 id="bulk-picker-title" className="text-base font-semibold text-[#0F172A]">
+                    {pickerKind === 'category' ? 'Kategoriye Ata' : 'Kelime Türüne Ata'}
+                  </h2>
+                  <p className="text-xs text-[#64748B] mt-0.5 tabular-nums">
+                    {selectedWords.length} kelime için hedef seç
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={isBulkAssigning}
+                  onClick={() => setPickerKind(null)}
+                  aria-label="Kapat"
+                  className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-[#475569] hover:bg-[#EEF3FB]"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-2">
+                {pickerKind === 'category' ? (
+                  <>
+                    {categories.map((cat) => (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        disabled={isBulkAssigning}
+                        onClick={() => {
+                          setPickerKind(null);
+                          setPendingAssign({
+                            kind: 'category',
+                            categoryId: cat.id,
+                            label: cat.name,
+                          });
+                        }}
+                        className="w-full flex items-center justify-between gap-3 rounded-xl border border-[#E3ECF8] bg-[#F5F8FD] px-4 py-3 text-left text-sm font-medium text-[#0F172A] hover:border-[#1D5CE5] hover:bg-[#EAF1FF] transition-colors min-h-[44px]"
+                      >
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          <span
+                            className="w-3 h-3 rounded-full shrink-0"
+                            style={{ backgroundColor: cat.color }}
+                          />
+                          <span className="truncate">{cat.name}</span>
+                        </span>
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      disabled={isBulkAssigning}
+                      onClick={() => {
+                        setPickerKind(null);
+                        setPendingAssign({
+                          kind: 'category',
+                          categoryId: null,
+                          label: 'Kategorisiz',
+                        });
+                      }}
+                      className="w-full flex items-center justify-between gap-3 rounded-xl border border-[#E3ECF8] bg-white px-4 py-3 text-left text-sm font-medium text-[#475569] hover:border-[#1D5CE5] hover:text-[#0F172A] transition-colors min-h-[44px]"
+                    >
+                      <span>Kategorisiz</span>
+                    </button>
+                    {categories.length === 0 && (
+                      <p className="text-xs text-[#64748B] text-center py-2">
+                        Henüz kategori oluşturulmamış.
+                      </p>
+                    )}
+                  </>
+                ) : (
+                  WORD_TYPES.map((wt) => (
+                    <button
+                      key={wt.value}
+                      type="button"
+                      disabled={isBulkAssigning}
+                      onClick={() => {
+                        setPickerKind(null);
+                        setPendingAssign({
+                          kind: 'wordType',
+                          wordType: wt.value,
+                          label: wt.label,
+                        });
+                      }}
+                      className="w-full flex items-center justify-between gap-3 rounded-xl border border-[#E3ECF8] bg-[#F5F8FD] px-4 py-3 text-left text-sm font-medium text-[#0F172A] hover:border-[#1D5CE5] hover:bg-[#EAF1FF] transition-colors min-h-[44px]"
+                    >
+                      <span>{wt.label}</span>
+                    </button>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* Bulk Assignment Confirmation Dialog */}
+      <ConfirmDialog
+        open={Boolean(pendingAssign)}
+        tone="primary"
+        title={
+          pendingAssign?.kind === 'category'
+            ? 'Toplu Kategori Atama'
+            : 'Toplu Kelime Türü Atama'
+        }
+        description={
+          pendingAssign
+            ? pendingAssign.kind === 'category'
+              ? `${selectedWords.length} kelime "${pendingAssign.label}" kategorisine atanacak. Kelimelerin anlam, örnek cümle ve öğrenme ilerlemeleri korunacak. Onaylıyor musun?`
+              : `${selectedWords.length} kelimenin türü "${pendingAssign.label}" olarak güncellenecek. Kelimelerin anlam, örnek cümle, kategori ve öğrenme ilerlemeleri korunacak. Onaylıyor musun?`
+            : ''
+        }
+        confirmLabel="Evet, Ata"
+        cancelLabel="Vazgeç"
+        onConfirm={handleConfirmBulkAssign}
+        onCancel={() => {
+          if (!isBulkAssigning) setPendingAssign(null);
+        }}
       />
     </div>
   );

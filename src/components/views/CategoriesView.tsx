@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
   BookOpen,
@@ -42,6 +43,182 @@ export const CategoriesView: React.FC = () => {
   const [isSaving, setIsSaving] = useState(false);
   const [catToDelete, setCatToDelete] = useState<Category | null>(null);
   const [wordToDelete, setWordToDelete] = useState<Word | null>(null);
+
+  const overlayRef = useRef<HTMLDivElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const formScrollRef = useRef<HTMLDivElement>(null);
+  const nameInputRef = useRef<HTMLInputElement>(null);
+  const [mobileLayout, setMobileLayout] = useState<{
+    dialogHeight: number | null;
+    isKeyboardOpen: boolean;
+  }>({ dialogHeight: null, isKeyboardOpen: false });
+
+  useEffect(() => {
+    if (!isFormOpen) return;
+    const frameId = requestAnimationFrame(() => {
+      if (formScrollRef.current) {
+        formScrollRef.current.scrollTop = 0;
+      }
+      if (typeof window !== 'undefined' && window.matchMedia('(pointer: fine)').matches) {
+        nameInputRef.current?.focus({ preventScroll: true });
+      }
+    });
+    return () => cancelAnimationFrame(frameId);
+  }, [isFormOpen, editingCat]);
+
+  // Lock background page scroll while modal is open to prevent mobile scroll chaining & jump
+  useEffect(() => {
+    if (!isFormOpen) return;
+
+    const scrollY = window.scrollY;
+    const html = document.documentElement;
+    const body = document.body;
+
+    const prevHtmlOverflow = html.style.overflow;
+    const prevBodyOverflow = body.style.overflow;
+    const prevBodyPosition = body.style.position;
+    const prevBodyTop = body.style.top;
+    const prevBodyLeft = body.style.left;
+    const prevBodyRight = body.style.right;
+    const prevBodyWidth = body.style.width;
+
+    html.style.overflow = 'hidden';
+    body.style.overflow = 'hidden';
+    body.style.position = 'fixed';
+    body.style.top = `-${scrollY}px`;
+    body.style.left = '0';
+    body.style.right = '0';
+    body.style.width = '100%';
+
+    return () => {
+      html.style.overflow = prevHtmlOverflow;
+      body.style.overflow = prevBodyOverflow;
+      body.style.position = prevBodyPosition;
+      body.style.top = prevBodyTop;
+      body.style.left = prevBodyLeft;
+      body.style.right = prevBodyRight;
+      body.style.width = prevBodyWidth;
+      window.scrollTo(0, scrollY);
+    };
+  }, [isFormOpen]);
+
+  // Keep modal fitted strictly inside visualViewport when mobile virtual keyboard opens/closes
+  useEffect(() => {
+    if (!isFormOpen) {
+      setMobileLayout({ dialogHeight: null, isKeyboardOpen: false });
+      return;
+    }
+
+    const overlay = overlayRef.current;
+    const dialog = dialogRef.current;
+    if (!overlay) return;
+
+    const vv = window.visualViewport;
+    let rafId = 0;
+    const timers: number[] = [];
+    let lastWidth = vv?.width && vv.width > 100 ? vv.width : window.innerWidth;
+    let baseHeight = Math.max(window.innerHeight, vv?.height || 0);
+    let lastHeight = vv?.height || window.innerHeight;
+
+    const ensureFocusedFieldVisible = () => {
+      const container = formScrollRef.current;
+      const active = document.activeElement as HTMLElement | null;
+      if (!container || !active || !container.contains(active)) return;
+
+      const cRect = container.getBoundingClientRect();
+      const aRect = active.getBoundingClientRect();
+      if (aRect.bottom > cRect.bottom - 12) {
+        container.scrollTop += aRect.bottom - cRect.bottom + 12;
+      } else if (aRect.top < cRect.top + 12) {
+        container.scrollTop -= cRect.top + 12 - aRect.top;
+      }
+    };
+
+    const applyViewport = () => {
+      const vw = vv?.width && vv.width > 100 ? vv.width : window.innerWidth;
+      const vh = vv?.height && vv.height > 100 ? vv.height : window.innerHeight;
+      const offsetTop = vv?.offsetTop ?? 0;
+      const offsetLeft = vv?.offsetLeft ?? 0;
+
+      if (Math.abs(vw - lastWidth) > 80) {
+        baseHeight = Math.max(window.innerHeight, vh);
+        lastWidth = vw;
+      } else if (vh > baseHeight) {
+        baseHeight = vh;
+      }
+
+      const keyboardOpen = vh < baseHeight - 80 || vh < window.innerHeight - 80;
+      const isMobileOrKeyboard = vw < 640 || keyboardOpen;
+
+      if (isMobileOrKeyboard) {
+        overlay.style.top = `${offsetTop}px`;
+        overlay.style.left = `${offsetLeft}px`;
+        overlay.style.width = `${vw}px`;
+        overlay.style.height = `${vh}px`;
+        overlay.style.bottom = 'auto';
+        overlay.style.right = 'auto';
+
+        const nextHeight = Math.max(220, Math.floor(vh * (keyboardOpen ? 0.98 : 0.92)));
+        setMobileLayout((prev) =>
+          prev.dialogHeight === nextHeight && prev.isKeyboardOpen === keyboardOpen
+            ? prev
+            : { dialogHeight: nextHeight, isKeyboardOpen: keyboardOpen }
+        );
+      } else {
+        overlay.style.top = '';
+        overlay.style.left = '';
+        overlay.style.width = '';
+        overlay.style.height = '';
+        overlay.style.bottom = '';
+        overlay.style.right = '';
+        setMobileLayout((prev) =>
+          prev.dialogHeight === null && !prev.isKeyboardOpen
+            ? prev
+            : { dialogHeight: null, isKeyboardOpen: false }
+        );
+      }
+
+      if (vh < lastHeight - 40) {
+        ensureFocusedFieldVisible();
+      }
+      lastHeight = vh;
+    };
+
+    const syncViewport = () => {
+      cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(applyViewport);
+    };
+
+    const scheduleSettleSync = () => {
+      syncViewport();
+      timers.push(window.setTimeout(applyViewport, 80));
+      timers.push(window.setTimeout(applyViewport, 280));
+    };
+
+    applyViewport();
+    timers.push(window.setTimeout(applyViewport, 60));
+    vv?.addEventListener('resize', syncViewport);
+    vv?.addEventListener('scroll', syncViewport);
+    window.addEventListener('resize', syncViewport);
+    dialog?.addEventListener('focusin', scheduleSettleSync);
+    dialog?.addEventListener('focusout', scheduleSettleSync);
+
+    return () => {
+      timers.forEach((id) => window.clearTimeout(id));
+      cancelAnimationFrame(rafId);
+      vv?.removeEventListener('resize', syncViewport);
+      vv?.removeEventListener('scroll', syncViewport);
+      window.removeEventListener('resize', syncViewport);
+      dialog?.removeEventListener('focusin', scheduleSettleSync);
+      dialog?.removeEventListener('focusout', scheduleSettleSync);
+      overlay.style.top = '';
+      overlay.style.left = '';
+      overlay.style.width = '';
+      overlay.style.height = '';
+      overlay.style.bottom = '';
+      overlay.style.right = '';
+    };
+  }, [isFormOpen]);
 
   useEffect(() => {
     if (!isFormOpen) return;
@@ -103,6 +280,7 @@ export const CategoriesView: React.FC = () => {
     const cleanName = name.trim();
     if (!cleanName) {
       setFormError('Lütfen kategori adını girin.');
+      formScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
 
@@ -113,6 +291,7 @@ export const CategoriesView: React.FC = () => {
     );
     if (duplicate) {
       setFormError(`"${duplicate.name}" adında bir kategori zaten mevcut.`);
+      formScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
 
@@ -129,6 +308,7 @@ export const CategoriesView: React.FC = () => {
       setFormError(
         err instanceof Error ? err.message : 'Kategori kaydedilemedi.'
       );
+      formScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
     } finally {
       setIsSaving(false);
     }
@@ -359,112 +539,169 @@ export const CategoriesView: React.FC = () => {
       )}
 
       {/* Category Create/Edit Modal */}
-      {isFormOpen && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#0F172A]/40 backdrop-blur-xs sm:p-4">
+      {isFormOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
           <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="cat-modal-title"
-            className="w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl bg-white border border-[#E3ECF8] p-6 shadow-xl"
+            ref={overlayRef}
+            className="fixed inset-0 z-[9999] flex items-end sm:items-center justify-center bg-[#0F172A]/45 backdrop-blur-xs sm:p-4 overscroll-none"
           >
-            <div className="flex items-center justify-between mb-4">
-              <h2 id="cat-modal-title" className="text-lg font-semibold text-[#0F172A]">
-                {editingCat ? 'Kategoriyi Düzenle' : 'Yeni Kategori'}
-              </h2>
-              <button
-                type="button"
-                disabled={isSaving}
-                onClick={() => setIsFormOpen(false)}
-                aria-label="Formu kapat"
-                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-[#475569] hover:bg-[#EEF3FB]"
+            <div
+              ref={dialogRef}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="cat-modal-title"
+              style={
+                mobileLayout.dialogHeight
+                  ? {
+                      height: `${mobileLayout.dialogHeight}px`,
+                      maxHeight: `${mobileLayout.dialogHeight}px`,
+                    }
+                  : undefined
+              }
+              className="w-full sm:max-w-md h-[92%] sm:h-auto max-h-[94%] sm:max-h-[90dvh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-white border border-[#E3ECF8] shadow-2xl overflow-hidden"
+            >
+              {/* Sheet Drag Handle on Mobile */}
+              <div
+                className={`sm:hidden flex justify-center shrink-0 ${
+                  mobileLayout.isKeyboardOpen ? 'pt-2 pb-0.5' : 'pt-3 pb-1'
+                }`}
               >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveCategory} noValidate className="space-y-4">
-              {formError && (
-                <div
-                  role="alert"
-                  className="rounded-xl border border-[#FECDD3] bg-[#FFF1F2] px-3.5 py-2.5 text-xs sm:text-sm text-[#BE123C]"
-                >
-                  {formError}
-                </div>
-              )}
-
-              <div>
-                <label htmlFor="cat-name-input" className="block text-xs font-semibold text-[#0F172A] mb-1.5">
-                  Kategori Adı *
-                </label>
-                <input
-                  id="cat-name-input"
-                  type="text"
-                  autoFocus
-                  maxLength={80}
-                  value={name}
-                  onChange={(e) => {
-                    setName(e.target.value);
-                    if (formError) setFormError(null);
-                  }}
-                  placeholder="Örn: Academic Writing"
-                  className="w-full rounded-xl border border-[#E3ECF8] bg-[#F5F8FD] px-3.5 py-2.5 text-sm text-[#0F172A] focus:outline-none focus:border-[#1D5CE5] focus:bg-white min-h-[44px]"
-                />
+                <div className="w-10 h-1.5 rounded-full bg-[#D8D4C9]" />
               </div>
 
-              <div>
-                <label htmlFor="cat-desc-input" className="block text-xs font-semibold text-[#0F172A] mb-1.5">
-                  Açıklama
-                </label>
-                <textarea
-                  id="cat-desc-input"
-                  rows={2}
-                  maxLength={300}
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  placeholder="Bu kategoride hangi kelimeler yer alacak?"
-                  className="w-full rounded-xl border border-[#E3ECF8] bg-[#F5F8FD] px-3.5 py-2.5 text-sm text-[#0F172A] focus:outline-none focus:border-[#1D5CE5] focus:bg-white resize-none"
-                />
-              </div>
-
-              <div>
-                <span className="block text-xs font-semibold text-[#0F172A] mb-2">Renk</span>
-                <div className="flex flex-wrap gap-2.5">
-                  {PALETTE_SWATCHES.map((swatch) => (
-                    <button
-                      key={swatch}
-                      type="button"
-                      onClick={() => setColor(swatch)}
-                      aria-label={`Renk ${swatch}`}
-                      className={`w-8 h-8 rounded-full transition-transform ${
-                        color === swatch ? 'ring-2 ring-offset-2 ring-[#0F172A] scale-105' : ''
-                      }`}
-                      style={{ backgroundColor: swatch }}
-                    />
-                  ))}
-                </div>
-              </div>
-
-              <div className="pt-2 flex justify-end gap-2.5">
+              {/* Header */}
+              <div
+                className={`flex items-center justify-between px-5 sm:px-6 border-b border-[#E3ECF8] shrink-0 ${
+                  mobileLayout.isKeyboardOpen ? 'py-2' : 'py-3.5 sm:py-4'
+                }`}
+              >
+                <h2 id="cat-modal-title" className="text-lg font-semibold text-[#0F172A]">
+                  {editingCat ? 'Kategoriyi Düzenle' : 'Yeni Kategori'}
+                </h2>
                 <button
                   type="button"
                   disabled={isSaving}
                   onClick={() => setIsFormOpen(false)}
-                  className="px-4 py-2.5 rounded-xl border border-[#E3ECF8] text-sm font-medium text-[#0F172A] hover:bg-[#F5F8FD] min-h-[44px]"
+                  aria-label="Formu kapat"
+                  className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-[#475569] hover:bg-[#EEF3FB] transition-colors disabled:opacity-50"
                 >
-                  İptal
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSaving}
-                  className="px-5 py-2.5 rounded-xl bg-[#1D5CE5] text-sm font-semibold text-white hover:bg-[#1446B8] disabled:opacity-60 min-h-[44px]"
-                >
-                  {isSaving ? 'Kaydediliyor...' : 'Kaydet'}
+                  <X className="w-5 h-5" />
                 </button>
               </div>
-            </form>
-          </div>
-        </div>
-      )}
+
+              {/* Form Body + Pinned Footer */}
+              <form
+                onSubmit={handleSaveCategory}
+                noValidate
+                className="flex-1 min-h-0 grid grid-rows-[minmax(0,1fr)_auto] overflow-hidden"
+              >
+                <div
+                  ref={formScrollRef}
+                  className="min-h-0 overflow-y-auto overscroll-contain touch-pan-y px-5 sm:px-6 py-4 sm:py-5 space-y-4"
+                >
+                  {formError && (
+                    <div
+                      role="alert"
+                      className="rounded-xl border border-[#FECDD3] bg-[#FFF1F2] px-4 py-3 text-sm text-[#BE123C]"
+                    >
+                      {formError}
+                    </div>
+                  )}
+
+                  <div>
+                    <label
+                      htmlFor="cat-name-input"
+                      className="block text-xs font-semibold text-[#0F172A] mb-1.5"
+                    >
+                      Kategori Adı *
+                    </label>
+                    <input
+                      ref={nameInputRef}
+                      id="cat-name-input"
+                      type="text"
+                      maxLength={80}
+                      value={name}
+                      onChange={(e) => {
+                        setName(e.target.value);
+                        if (formError) setFormError(null);
+                      }}
+                      placeholder="Örn: Academic Writing"
+                      className="w-full rounded-xl border border-[#E3ECF8] bg-[#F5F8FD] px-3.5 py-2.5 text-sm text-[#0F172A] placeholder:text-[#64748B] focus:outline-none focus:border-[#1D5CE5] focus:bg-white transition-colors min-h-[44px]"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="cat-desc-input"
+                      className="block text-xs font-semibold text-[#0F172A] mb-1.5"
+                    >
+                      Açıklama
+                    </label>
+                    <textarea
+                      id="cat-desc-input"
+                      rows={2}
+                      maxLength={300}
+                      value={description}
+                      onChange={(e) => setDescription(e.target.value)}
+                      placeholder="Bu kategoride hangi kelimeler yer alacak?"
+                      className="w-full rounded-xl border border-[#E3ECF8] bg-[#F5F8FD] px-3.5 py-2.5 text-sm text-[#0F172A] placeholder:text-[#64748B] focus:outline-none focus:border-[#1D5CE5] focus:bg-white transition-colors resize-none"
+                    />
+                  </div>
+
+                  <div>
+                    <span className="block text-xs font-semibold text-[#0F172A] mb-2">Renk</span>
+                    <div className="flex flex-wrap gap-2.5">
+                      {PALETTE_SWATCHES.map((swatch) => (
+                        <button
+                          key={swatch}
+                          type="button"
+                          disabled={isSaving}
+                          onClick={() => setColor(swatch)}
+                          aria-label={`Renk ${swatch}`}
+                          className={`w-8 h-8 rounded-full transition-transform disabled:opacity-50 ${
+                            color === swatch ? 'ring-2 ring-offset-2 ring-[#0F172A] scale-105' : ''
+                          }`}
+                          style={{ backgroundColor: swatch }}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Pinned Footer Actions */}
+                <div
+                  className={`shrink-0 px-5 sm:px-6 border-t border-[#E3ECF8] bg-white flex flex-row sm:justify-end gap-2.5 ${
+                    mobileLayout.isKeyboardOpen
+                      ? 'py-2.5'
+                      : 'py-3 sm:py-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-4'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    disabled={isSaving}
+                    onClick={() => setIsFormOpen(false)}
+                    className="flex-1 sm:flex-initial px-4 py-2.5 rounded-xl border border-[#E3ECF8] bg-white text-sm font-medium text-[#0F172A] hover:bg-[#EEF3FB] transition-colors min-h-[44px] disabled:opacity-50"
+                  >
+                    İptal
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSaving}
+                    className="flex-1 sm:flex-initial px-5 py-2.5 rounded-xl bg-[#1D5CE5] text-sm font-semibold text-white hover:bg-[#1446B8] disabled:opacity-60 transition-colors min-h-[44px]"
+                  >
+                    {isSaving
+                      ? 'Kaydediliyor...'
+                      : editingCat
+                        ? 'Değişiklikleri Kaydet'
+                        : 'Kaydet'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>,
+          document.body
+        )}
 
       <ConfirmDialog
         open={Boolean(catToDelete)}
