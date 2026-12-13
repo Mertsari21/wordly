@@ -387,6 +387,7 @@ export const FlashcardsView: React.FC = () => {
         {/* 3D Flip Card */}
         <div className="perspective-1200">
           <div
+            key={currentCard.id}
             onClick={() => setIsFlipped((f) => !f)}
             role="button"
             tabIndex={0}
