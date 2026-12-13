@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { useVocab } from '../../context/VocabContext';
 import { WORD_TYPES, type WordType } from '../../types/vocab';
+import { fetchWordType } from '../../utils/wordType';
 
 export const WordFormModal: React.FC = () => {
   const {
@@ -19,6 +20,8 @@ export const WordFormModal: React.FC = () => {
   const [english, setEnglish] = useState('');
   const [turkish, setTurkish] = useState('');
   const [wordType, setWordType] = useState<WordType>('Other');
+  // true ise tür otomatik değiştirilmez (elle seçildi veya kayıtlı kelime düzenleniyor)
+  const [isTypeLocked, setIsTypeLocked] = useState(false);
   const [categoryId, setCategoryId] = useState<string>('');
   const [exampleEn, setExampleEn] = useState('');
   const [exampleTr, setExampleTr] = useState('');
@@ -38,6 +41,7 @@ export const WordFormModal: React.FC = () => {
   useEffect(() => {
     if (!isWordModalOpen) return;
     setError(null);
+    setIsTypeLocked(Boolean(editingWord));
 
     if (editingWord) {
       setEnglish(editingWord.english);
@@ -68,6 +72,26 @@ export const WordFormModal: React.FC = () => {
 
     return () => cancelAnimationFrame(frameId);
   }, [isWordModalOpen, editingWord, wordModalPrefill]);
+
+  // Yazma bittikten kısa süre sonra kelime türünü otomatik doldur
+  useEffect(() => {
+    const term = english.trim().toLowerCase();
+    if (!isWordModalOpen || isTypeLocked || term.length < 2) return;
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      try {
+        setWordType(await fetchWordType(term, controller.signal));
+      } catch {
+        // İnternet yoksa veya istek iptal edildiyse tür elle seçilir
+      }
+    }, 500);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [english, isWordModalOpen, isTypeLocked]);
 
   // Lock background page scroll while modal is open to prevent iOS/mobile scroll chaining & jump
   useEffect(() => {
@@ -408,7 +432,10 @@ export const WordFormModal: React.FC = () => {
               <select
                 id="word-type"
                 value={wordType}
-                onChange={(e) => setWordType(e.target.value as WordType)}
+                onChange={(e) => {
+                  setWordType(e.target.value as WordType);
+                  setIsTypeLocked(true);
+                }}
                 className="w-full rounded-xl border border-[#E3ECF8] bg-[#F5F8FD] px-3 py-2.5 text-sm text-[#0F172A] focus:outline-none focus:border-[#1D5CE5] focus:bg-white transition-colors min-h-[44px]"
               >
                 {WORD_TYPES.map((wt) => (
