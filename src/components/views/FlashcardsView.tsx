@@ -13,9 +13,43 @@ import {
 } from 'lucide-react';
 import { useVocab } from '../../context/VocabContext';
 import { WORD_TYPES, type FlashcardMode, type ReviewRating, type Word, type WordType } from '../../types/vocab';
-import { formatNextReviewLabel, isWordDueToday } from '../../utils/srs';
+import {
+  formatNextReviewLabel,
+  getLastNDaysKeys,
+  getLocalDateKey,
+  isWordDueToday,
+} from '../../utils/srs';
 import { speakEnglish, stopSpeaking } from '../../utils/speech';
 import { useActiveSpeech } from '../../hooks/useActiveSpeech';
+
+type DateFilterOption = 'today' | 'yesterday' | 'last7days' | 'all';
+
+interface DateFilterReference {
+  todayKey: string;
+  yesterdayKey: string;
+  last7DaysKeys: Set<string>;
+}
+
+function getDateFilterReference(now = new Date()): DateFilterReference {
+  const todayKey = getLocalDateKey(now);
+  const yesterdayDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  const yesterdayKey = getLocalDateKey(yesterdayDate);
+  const last7DaysKeys = new Set(getLastNDaysKeys(7, now));
+  return { todayKey, yesterdayKey, last7DaysKeys };
+}
+
+function matchesDateFilter(
+  word: Word,
+  filter: DateFilterOption,
+  ref: DateFilterReference
+): boolean {
+  if (filter === 'all') return true;
+  const wordKey = getLocalDateKey(word.createdAt);
+  if (!wordKey) return false;
+  if (filter === 'today') return wordKey === ref.todayKey;
+  if (filter === 'yesterday') return wordKey === ref.yesterdayKey;
+  return ref.last7DaysKeys.has(wordKey);
+}
 
 interface SessionResultItem {
   word: Word;
@@ -49,6 +83,7 @@ export const FlashcardsView: React.FC = () => {
   const [selectedWordType, setSelectedWordType] = useState<WordType>(
     () => WORD_TYPES.find((wt) => words.some((w) => w.wordType === wt.value))?.value || 'Noun'
   );
+  const [dateFilter, setDateFilter] = useState<DateFilterOption>('all');
 
   // Active study session state
   const [deck, setDeck] = useState<Word[]>([]);
@@ -83,30 +118,44 @@ export const FlashcardsView: React.FC = () => {
     return map;
   }, [words]);
 
-  const buildDeckForMode = (
+  const getBaseWordsForMode = (
     targetMode: FlashcardMode,
     catId: string,
     wType: WordType
   ): Word[] => {
-    let list: Word[] = [];
-    if (targetMode === 'all') {
-      list = [...words];
-    } else if (targetMode === 'due') {
-      list = words.filter((w) => isWordDueToday(w));
-    } else if (targetMode === 'category') {
-      list = words.filter((w) => w.categoryId === catId);
-    } else if (targetMode === 'wordType') {
-      list = words.filter((w) => w.wordType === wType);
-    } else if (targetMode === 'unlearned') {
-      list = words.filter((w) => w.status !== 'learned');
-    } else if (targetMode === 'hard') {
-      list = words.filter(
+    if (targetMode === 'all' || targetMode === 'random') {
+      return [...words];
+    }
+    if (targetMode === 'due') {
+      return words.filter((w) => isWordDueToday(w));
+    }
+    if (targetMode === 'category') {
+      return words.filter((w) => w.categoryId === catId);
+    }
+    if (targetMode === 'wordType') {
+      return words.filter((w) => w.wordType === wType);
+    }
+    if (targetMode === 'unlearned') {
+      return words.filter((w) => w.status !== 'learned');
+    }
+    if (targetMode === 'hard') {
+      return words.filter(
         (w) => w.hardCount > 0 || w.unknownCount > 0 || w.status === 'learning'
       );
-    } else if (targetMode === 'random') {
-      list = shuffleWords(words);
     }
-    return list;
+    return [];
+  };
+
+  const buildDeckForMode = (
+    targetMode: FlashcardMode,
+    catId: string,
+    wType: WordType,
+    targetDateFilter: DateFilterOption = 'all'
+  ): Word[] => {
+    const base = getBaseWordsForMode(targetMode, catId, wType);
+    const ref = getDateFilterReference();
+    const filtered = base.filter((w) => matchesDateFilter(w, targetDateFilter, ref));
+    return targetMode === 'random' ? shuffleWords(filtered) : filtered;
   };
 
   // Handle direct launches from Dashboard / Categories
@@ -117,11 +166,12 @@ export const FlashcardsView: React.FC = () => {
     const wType = flashcardLaunch.wordType || selectedWordType;
 
     setMode(targetMode);
+    setDateFilter('all');
     if (flashcardLaunch.categoryId) setSelectedCategoryId(flashcardLaunch.categoryId);
     if (flashcardLaunch.wordType) setSelectedWordType(flashcardLaunch.wordType);
 
     if (flashcardLaunch.autoStart) {
-      const generated = buildDeckForMode(targetMode, catId, wType);
+      const generated = buildDeckForMode(targetMode, catId, wType, 'all');
       if (generated.length > 0) {
         setDeck(generated);
         setCurrentIndex(0);
@@ -135,10 +185,34 @@ export const FlashcardsView: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [flashcardLaunch]);
 
-  const previewDeck = useMemo(
-    () => buildDeckForMode(mode, selectedCategoryId, selectedWordType),
+  const dateFilterCounts = useMemo(() => {
+    const base = getBaseWordsForMode(mode, selectedCategoryId, selectedWordType);
+    const ref = getDateFilterReference();
+    const counts: Record<DateFilterOption, number> = {
+      today: 0,
+      yesterday: 0,
+      last7days: 0,
+      all: base.length,
+    };
+    for (const w of base) {
+      if (matchesDateFilter(w, 'today', ref)) counts.today += 1;
+      if (matchesDateFilter(w, 'yesterday', ref)) counts.yesterday += 1;
+      if (matchesDateFilter(w, 'last7days', ref)) counts.last7days += 1;
+    }
+    return counts;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [mode, selectedCategoryId, selectedWordType, words]
+  }, [mode, selectedCategoryId, selectedWordType, words]);
+
+  useEffect(() => {
+    if (dateFilter !== 'all' && dateFilterCounts[dateFilter] === 0) {
+      setDateFilter('all');
+    }
+  }, [dateFilter, dateFilterCounts]);
+
+  const previewDeck = useMemo(
+    () => buildDeckForMode(mode, selectedCategoryId, selectedWordType, dateFilter),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [mode, selectedCategoryId, selectedWordType, dateFilter, words]
   );
 
   const startSession = (customDeck?: Word[]) => {
@@ -752,6 +826,51 @@ export const FlashcardsView: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Word Creation Date Filter */}
+      <div className="rounded-2xl bg-white border border-[#E3ECF8] p-4 sm:p-5 space-y-3">
+        <div>
+          <h2 className="text-xs font-semibold text-[#0F172A]">
+            Eklenme Tarihi Filtresi
+          </h2>
+          <p className="text-xs text-[#64748B] mt-0.5">
+            Kelimeleri defterine eklendiği yerel takvim gününe göre filtrele.
+          </p>
+        </div>
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+          {(
+            [
+              { id: 'today', label: 'Bugün', count: dateFilterCounts.today },
+              { id: 'yesterday', label: 'Dün', count: dateFilterCounts.yesterday },
+              { id: 'last7days', label: 'Son 7 gün', count: dateFilterCounts.last7days },
+              { id: 'all', label: 'Tümü', count: dateFilterCounts.all },
+            ] as const
+          ).map((opt) => {
+            const active = dateFilter === opt.id;
+            const isDisabled = opt.count === 0;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                disabled={isDisabled}
+                onClick={() => {
+                  if (!isDisabled) setDateFilter(opt.id);
+                }}
+                className={`flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-left transition-colors min-h-[44px] disabled:opacity-45 disabled:cursor-not-allowed ${
+                  active && !isDisabled
+                    ? 'bg-[#EAF1FF] border-[#1D5CE5] text-[#1446B8]'
+                    : 'bg-[#F5F8FD] border-[#E3ECF8] text-[#0F172A] enabled:hover:border-[#1D5CE5]/40'
+                }`}
+              >
+                <span className="text-xs sm:text-sm font-semibold truncate">{opt.label}</span>
+                <span className="font-mono text-xs font-semibold tabular-nums shrink-0 text-[#1446B8]">
+                  ({opt.count})
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
 
       {/* Launch Action */}
       <div className="rounded-2xl bg-white border border-[#E3ECF8] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">

@@ -34,7 +34,6 @@ const DESKTOP_NAV: { id: AppView; label: string; icon: React.ComponentType<{ cla
 const MOBILE_NAV: { id: AppView; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'dashboard', label: 'Ana Sayfa', icon: Home },
   { id: 'words', label: 'Kelimeler', icon: BookOpen },
-  { id: 'bank', label: '1000 Kelime', icon: Sparkles },
   { id: 'flashcards', label: 'Çalış', icon: Layers },
   { id: 'categories', label: 'Kategoriler', icon: FolderKanban },
   { id: 'stats', label: 'İstatistikler', icon: BarChart3 },
@@ -54,6 +53,8 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
     setActiveView(view);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
+
+  const effectiveMobileView: AppView = activeView === 'bank' ? 'words' : activeView;
 
   return (
     <div className="relative min-h-screen bg-[#F5F8FD] text-[#0F172A] flex flex-col md:flex-row overflow-x-clip">
@@ -210,7 +211,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
       </header>
 
       {/* Main Content Area */}
-      <main className="relative z-10 flex-1 md:pl-64 pb-24 md:pb-10">
+      <main className="relative z-10 flex-1 md:pl-64 pb-28 md:pb-10">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-2 pb-4 sm:py-8">
           {operationError && (
             <div
@@ -235,46 +236,76 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
         </div>
       </main>
 
-      {/* Mobile Fixed Bottom Navigation */}
+      {/* Mobile Fixed Floating Bottom Navigation */}
       <nav
         aria-label="Mobil alt menü"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-[#E3ECF8] pb-safe shadow-[0_-6px_24px_rgba(23,67,165,0.06)]"
+        className="md:hidden fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] inset-x-3 z-40"
       >
-        <div className="grid grid-cols-6 h-[66px] items-center px-1">
-          {MOBILE_NAV.map((item) => {
-            const Icon = item.icon;
-            const isActive = activeView === item.id;
+        <div className="relative mx-auto max-w-md h-[68px] rounded-[28px] bg-white/95 backdrop-blur-md border border-[#E3ECF8] shadow-[0_10px_28px_rgba(23,67,165,0.12)] px-1.5">
+          <div className="grid grid-cols-5 h-full items-end">
+            {MOBILE_NAV.map((item) => {
+              const Icon = item.icon;
+              const isActive = effectiveMobileView === item.id;
 
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => handleNavigate(item.id)}
-                className="relative flex flex-col items-center justify-center gap-1 h-full min-h-[48px] min-w-0 px-0.5 active:scale-95 transition-transform"
-              >
-                <span
-                  className={`flex items-center justify-center w-9 h-7 rounded-xl transition-colors ${
-                    isActive ? 'text-[#1D5CE5]' : 'text-[#64748B]'
-                  }`}
+              if (item.id === 'flashcards') {
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => handleNavigate(item.id)}
+                    aria-current={isActive ? 'page' : undefined}
+                    className="relative z-10 flex flex-col items-center justify-end gap-1 h-full pb-2.5 min-w-0 px-0.5 select-none active:scale-95 transition-transform focus-visible:outline-none"
+                  >
+                    <span
+                      className={`absolute -top-6 w-[54px] h-[54px] rounded-full flex items-center justify-center ring-[5px] ring-[#F5F8FD] transition-all duration-200 ${
+                        isActive
+                          ? 'bg-[#1D5CE5] text-white shadow-[0_8px_20px_rgba(29,92,229,0.38)]'
+                          : 'bg-[#EAF1FF] text-[#1D5CE5] border border-[#BFD4FA] shadow-[0_6px_16px_rgba(23,67,165,0.12)]'
+                      }`}
+                    >
+                      <Icon className="w-6 h-6" />
+                    </span>
+                    <span
+                      className={`text-[10px] sm:text-[11px] leading-none tracking-tight truncate max-w-full transition-colors duration-200 ${
+                        isActive
+                          ? 'font-semibold text-[#1D5CE5]'
+                          : 'font-medium text-[#64748B]'
+                      }`}
+                    >
+                      {item.label}
+                    </span>
+                  </button>
+                );
+              }
+
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => handleNavigate(item.id)}
+                  aria-current={isActive ? 'page' : undefined}
+                  className="relative z-10 flex flex-col items-center justify-end gap-1 h-full pb-2.5 pt-1 min-w-0 px-0.5 select-none active:scale-95 transition-transform focus-visible:outline-none"
                 >
-                  <Icon className="w-[21px] h-[21px]" />
-                </span>
-                <span
-                  className={`text-[10px] sm:text-[11px] leading-none tracking-tight truncate max-w-full ${
-                    isActive ? 'font-semibold text-[#1D5CE5]' : 'font-medium text-[#64748B]'
-                  }`}
-                >
-                  {item.label}
-                </span>
-                {isActive && (
                   <span
-                    aria-hidden="true"
-                    className="absolute bottom-1 w-7 h-[3px] rounded-full bg-[#1D5CE5]"
-                  />
-                )}
-              </button>
-            );
-          })}
+                    className={`flex items-center justify-center w-6 h-6 transition-colors duration-200 ${
+                      isActive ? 'text-[#1D5CE5]' : 'text-[#64748B]'
+                    }`}
+                  >
+                    <Icon className="w-[21px] h-[21px]" />
+                  </span>
+                  <span
+                    className={`text-[10px] sm:text-[11px] leading-none tracking-tight truncate max-w-full transition-colors duration-200 ${
+                      isActive
+                        ? 'font-semibold text-[#1D5CE5]'
+                        : 'font-medium text-[#64748B]'
+                    }`}
+                  >
+                    {item.label}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       </nav>
 

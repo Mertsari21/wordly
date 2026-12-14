@@ -7,7 +7,6 @@ import { FlashcardsView } from './components/views/FlashcardsView';
 import { NotebookView } from './components/views/NotebookView';
 import { SettingsView } from './components/views/SettingsView';
 import { StatsView } from './components/views/StatsView';
-import { WordBank1000View } from './components/views/WordBank1000View';
 import { VocabProvider, useVocab } from './context/VocabContext';
 
 interface ErrorBoundaryState {
@@ -72,8 +71,9 @@ function WordlyRouter() {
   return (
     <AppShell>
       {activeView === 'dashboard' && <DashboardView />}
-      {activeView === 'words' && <NotebookView />}
-      {activeView === 'bank' && <WordBank1000View />}
+      {(activeView === 'words' || activeView === 'bank') && (
+        <NotebookView initialSection={activeView === 'bank' ? 'bank' : 'words'} />
+      )}
       {activeView === 'flashcards' && <FlashcardsView />}
       {activeView === 'categories' && <CategoriesView />}
       {activeView === 'stats' && <StatsView />}

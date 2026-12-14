@@ -35,7 +35,13 @@ const LEVEL_FILTERS: { id: 'all' | CommonWordLevel; label: string }[] = [
   { id: 'B2', label: 'B2 · 751-1000' },
 ];
 
-export const WordBank1000View: React.FC = () => {
+interface WordBank1000ViewProps {
+  onShowNotebook?: () => void;
+}
+
+export const WordBank1000View: React.FC<WordBank1000ViewProps> = ({
+  onShowNotebook,
+}) => {
   const { words, categories, addWordsBulk, setActiveView } = useVocab();
   const activeSpeechText = useActiveSpeech();
 
@@ -247,14 +253,16 @@ export const WordBank1000View: React.FC = () => {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setActiveView('words')}
-          className="inline-flex items-center justify-center gap-2 rounded-2xl bg-white border border-[#E3ECF8] px-4 py-2.5 text-sm font-semibold text-[#0F172A] hover:border-[#BFD4FA] hover:text-[#1D5CE5] transition-colors min-h-[44px] self-start sm:self-auto whitespace-nowrap"
-        >
-          <BookOpen className="w-4 h-4 text-[#1D5CE5]" />
-          <span>Kelime Defterim ({words.length})</span>
-        </button>
+        {!onShowNotebook && (
+          <button
+            type="button"
+            onClick={() => setActiveView('words')}
+            className="inline-flex items-center justify-center gap-2 rounded-2xl bg-white border border-[#E3ECF8] px-4 py-2.5 text-sm font-semibold text-[#0F172A] hover:border-[#BFD4FA] hover:text-[#1D5CE5] transition-colors min-h-[44px] self-start sm:self-auto whitespace-nowrap"
+          >
+            <BookOpen className="w-4 h-4 text-[#1D5CE5]" />
+            <span>Kelime Defterim ({words.length})</span>
+          </button>
+        )}
       </div>
 
       {/* Progress & Quick Auto-Add Banner */}
@@ -341,7 +349,7 @@ export const WordBank1000View: React.FC = () => {
           <span className="font-medium">{feedback}</span>
           <button
             type="button"
-            onClick={() => setActiveView('words')}
+            onClick={() => (onShowNotebook ? onShowNotebook() : setActiveView('words'))}
             className="font-semibold underline underline-offset-2 whitespace-nowrap hover:text-[#0F172A]"
           >
             Notlarımda Gör

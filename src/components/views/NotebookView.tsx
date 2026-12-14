@@ -1,6 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  BookOpen,
   CheckSquare,
   Edit3,
   FolderKanban,
@@ -9,6 +10,7 @@ import {
   RotateCcw,
   Search,
   SlidersHorizontal,
+  Sparkles,
   Square,
   Trash2,
   Volume2,
@@ -27,18 +29,28 @@ import { speakEnglish } from '../../utils/speech';
 import { useActiveSpeech } from '../../hooks/useActiveSpeech';
 import { useOnlineStatus } from '../../hooks/useOnlineStatus';
 import { ConfirmDialog } from '../modals/ConfirmDialog';
+import { WordBank1000View } from './WordBank1000View';
 
 type SortOption = 'newest' | 'az' | 'za' | 'due';
+type NotebookSection = 'words' | 'bank';
 type PendingBulkAssign =
   | { kind: 'category'; categoryId: string | null; label: string }
   | { kind: 'wordType'; wordType: WordType; label: string };
 const NOTEBOOK_PAGE_SIZE = 50;
 
-export const NotebookView: React.FC = () => {
+interface NotebookViewProps {
+  initialSection?: NotebookSection;
+}
+
+export const NotebookView: React.FC<NotebookViewProps> = ({
+  initialSection = 'words',
+}) => {
   const {
     words,
     categories,
     storageMode,
+    activeView,
+    setActiveView,
     notebookFilterCategoryId,
     setNotebookFilterCategoryId,
     openAddWordModal,
@@ -49,6 +61,12 @@ export const NotebookView: React.FC = () => {
   } = useVocab();
   const activeSpeechText = useActiveSpeech();
   const isOnline = useOnlineStatus();
+
+  const [activeSection, setActiveSection] = useState<NotebookSection>(initialSection);
+
+  useEffect(() => {
+    setActiveSection(initialSection);
+  }, [initialSection]);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | LearningStatus>('all');
@@ -274,16 +292,72 @@ export const NotebookView: React.FC = () => {
     }
   };
 
+  const switchToNotebookSection = () => {
+    setActiveSection('words');
+    if (activeView === 'bank') {
+      setActiveView('words');
+    }
+  };
+
+  const sectionTabs = (
+    <div
+      role="tablist"
+      aria-label="Kelimeler bölümleri"
+      className="inline-flex w-full sm:w-auto items-center gap-1 p-1 rounded-2xl bg-white border border-[#E3ECF8] shadow-[0_1px_3px_rgba(23,67,165,0.05)]"
+    >
+      <button
+        type="button"
+        role="tab"
+        aria-selected={activeSection === 'words'}
+        onClick={switchToNotebookSection}
+        className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-semibold transition-colors min-h-[40px] ${
+          activeSection === 'words'
+            ? 'bg-[#EAF1FF] text-[#1446B8]'
+            : 'text-[#475569] hover:text-[#0F172A] hover:bg-[#F5F8FD]'
+        }`}
+      >
+        <BookOpen className="w-4 h-4 shrink-0" />
+        <span>Kelime Defterim ({words.length})</span>
+      </button>
+
+      <button
+        type="button"
+        role="tab"
+        aria-selected={activeSection === 'bank'}
+        onClick={() => setActiveSection('bank')}
+        className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-semibold transition-colors min-h-[40px] ${
+          activeSection === 'bank'
+            ? 'bg-[#EAF1FF] text-[#1446B8]'
+            : 'text-[#475569] hover:text-[#0F172A] hover:bg-[#F5F8FD]'
+        }`}
+      >
+        <Sparkles className="w-4 h-4 shrink-0" />
+        <span>1000 Kelime Listesi</span>
+      </button>
+    </div>
+  );
+
+  if (activeSection === 'bank') {
+    return (
+      <div className="space-y-5">
+        {sectionTabs}
+        <WordBank1000View onShowNotebook={switchToNotebookSection} />
+      </div>
+    );
+  }
+
   return (
     <div
       className={`space-y-5 ${
         selectedWords.length > 0
           ? isOnline
-            ? 'pb-36 md:pb-24'
-            : 'pb-52 md:pb-24'
+            ? 'pb-44 md:pb-24'
+            : 'pb-56 md:pb-24'
           : ''
       }`}
     >
+      {sectionTabs}
+
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
@@ -730,7 +804,7 @@ export const NotebookView: React.FC = () => {
       {isSelectionMode && selectedWords.length > 0 && (
         <div
           className={`fixed ${
-            isOnline ? 'bottom-[76px]' : 'bottom-[132px]'
+            isOnline ? 'bottom-[106px]' : 'bottom-[152px]'
           } md:bottom-5 inset-x-3 md:left-64 md:right-0 md:px-6 z-30 pointer-events-none`}
         >
           <div className="max-w-3xl mx-auto pointer-events-auto rounded-2xl bg-white/95 backdrop-blur-md border border-[#BFD4FA] px-4 py-3 shadow-[0_12px_32px_rgba(15,23,42,0.16)] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
