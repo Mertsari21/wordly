@@ -8,6 +8,7 @@ import React, {
   useState,
 } from 'react';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { isPackCategory } from '../data/wordPacks';
 import {
   applyStudyRating,
   buildNewWord,
@@ -26,6 +27,7 @@ import {
   persistWordCreate,
   persistWordDelete,
   persistWordsBulkCreate,
+  persistWordsBulkDelete,
   persistWordUpdate,
   persistWorkspaceReplaceSupabase,
   resetLocalWorkspace,
@@ -94,9 +96,13 @@ interface VocabContextValue {
 
   // Word CRUD
   addWord: (input: WordInput) => Promise<Word>;
-  addWordsBulk: (inputs: WordInput[]) => Promise<number>;
+  addWordsBulk: (
+    inputs: WordInput[],
+    options?: { packCategoryId?: string }
+  ) => Promise<number>;
   updateWord: (id: string, input: WordInput) => Promise<void>;
   deleteWord: (id: string) => Promise<void>;
+  deleteWordsBulk: (ids: string[]) => Promise<number>;
 
   // Category CRUD
   addCategory: (input: { name: string; description: string; color: string }) => Promise<Category>;
@@ -346,19 +352,36 @@ export const VocabProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
 
   const addWordsBulk = useCallback(
-    async (inputs: WordInput[]): Promise<number> => {
+    async (
+      inputs: WordInput[],
+      options?: { packCategoryId?: string }
+    ): Promise<number> => {
       if (inputs.length === 0) return 0;
 
       const prevSnap = snapshotRef.current;
       const mode = storageModeRef.current;
+      const packCategoryIds = new Set(
+        prevSnap.categories.filter(isPackCategory).map((c) => c.id)
+      );
+      if (options?.packCategoryId) {
+        packCategoryIds.add(options.packCategoryId);
+      }
+      const getScopeKey = (categoryId: string | null, english: string) => {
+        const scope =
+          categoryId && packCategoryIds.has(categoryId) ? categoryId : '__personal__';
+        return `${scope}:${english.trim().toLowerCase()}`;
+      };
+
       const existingKeys = new Set(
-        prevSnap.words.map((w) => w.english.trim().toLowerCase())
+        prevSnap.words.map((w) => getScopeKey(w.categoryId, w.english))
       );
       const newWords: Word[] = [];
 
       for (const input of inputs) {
-        const key = input.english.trim().toLowerCase();
-        if (!key || existingKeys.has(key)) continue;
+        const cleanEnglish = input.english.trim().toLowerCase();
+        if (!cleanEnglish) continue;
+        const key = getScopeKey(input.categoryId, cleanEnglish);
+        if (existingKeys.has(key)) continue;
         existingKeys.add(key);
         newWords.push(buildNewWord(prevSnap.profile.id, input));
       }
@@ -367,11 +390,24 @@ export const VocabProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
       const insertedIds = new Set(newWords.map((w) => w.id));
       commitState((prev) => {
+        const prevPackCategoryIds = new Set(
+          prev.categories.filter(isPackCategory).map((c) => c.id)
+        );
+        if (options?.packCategoryId) {
+          prevPackCategoryIds.add(options.packCategoryId);
+        }
+        const prevScopeKey = (categoryId: string | null, english: string) => {
+          const scope =
+            categoryId && prevPackCategoryIds.has(categoryId)
+              ? categoryId
+              : '__personal__';
+          return `${scope}:${english.trim().toLowerCase()}`;
+        };
         const prevKeys = new Set(
-          prev.words.map((w) => w.english.trim().toLowerCase())
+          prev.words.map((w) => prevScopeKey(w.categoryId, w.english))
         );
         const filtered = newWords.filter(
-          (w) => !prevKeys.has(w.english.trim().toLowerCase())
+          (w) => !prevKeys.has(prevScopeKey(w.categoryId, w.english))
         );
         if (filtered.length === 0) return prev;
         return {
@@ -389,8 +425,9 @@ export const VocabProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           ...prev,
           words: prev.words.filter((w) => !insertedIds.has(w.id)),
         }));
-        setOperationError('Kelimeler buluta eklenemedi. Lütfen tekrar dene.');
-        return 0;
+        const msg = 'Kelimeler buluta eklenemedi. Lütfen tekrar dene.';
+        setOperationError(msg);
+        throw new Error(msg);
       }
     },
     [commitState]
@@ -461,6 +498,44 @@ export const VocabProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           studyLogs: [...removedLogs, ...prev.studyLogs],
         }));
         setOperationError('Kelime silinemedi. Lütfen tekrar dene.');
+      }
+    },
+    [commitState]
+  );
+
+  const deleteWordsBulk = useCallback(
+    async (ids: string[]): Promise<number> => {
+      if (ids.length === 0) return 0;
+
+      const prevSnap = snapshotRef.current;
+      const mode = storageModeRef.current;
+      const targetIdSet = new Set(ids);
+      const removedWords = prevSnap.words.filter((w) => targetIdSet.has(w.id));
+      if (removedWords.length === 0) return 0;
+
+      const removedIds = removedWords.map((w) => w.id);
+      const removedIdSet = new Set(removedIds);
+      const removedLogs = prevSnap.studyLogs.filter((l) => removedIdSet.has(l.wordId));
+
+      commitState((prev) => ({
+        ...prev,
+        words: prev.words.filter((w) => !removedIdSet.has(w.id)),
+        studyLogs: prev.studyLogs.filter((l) => !removedIdSet.has(l.wordId)),
+      }));
+
+      try {
+        await persistWordsBulkDelete(mode, prevSnap.profile.id, removedIds);
+        setOperationError(null);
+        return removedWords.length;
+      } catch {
+        commitState((prev) => ({
+          ...prev,
+          words: [...removedWords, ...prev.words],
+          studyLogs: [...removedLogs, ...prev.studyLogs],
+        }));
+        const msg = 'Kelimeler kaldırılamadı. Lütfen tekrar dene.';
+        setOperationError(msg);
+        throw new Error(msg);
       }
     },
     [commitState]
@@ -892,6 +967,7 @@ export const VocabProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       addWordsBulk,
       updateWord,
       deleteWord,
+      deleteWordsBulk,
       addCategory,
       updateCategory,
       deleteCategory,
@@ -931,6 +1007,7 @@ export const VocabProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       addWordsBulk,
       updateWord,
       deleteWord,
+      deleteWordsBulk,
       addCategory,
       updateCategory,
       deleteCategory,

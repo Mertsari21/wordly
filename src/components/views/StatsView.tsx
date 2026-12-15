@@ -1,20 +1,31 @@
 import React, { useMemo } from 'react';
 import { Layers } from 'lucide-react';
 import { useVocab } from '../../context/VocabContext';
+import { isPackCategory } from '../../data/wordPacks';
 import { getEndOfLocalDayMs, getLastNDaysKeys, getLocalDateKey } from '../../utils/srs';
 
 export const StatsView: React.FC = () => {
   const { words, categories, studyLogs, profile, setActiveView, launchFlashcards } =
     useVocab();
 
+  const packCategoryIds = useMemo(
+    () => new Set(categories.filter(isPackCategory).map((c) => c.id)),
+    [categories]
+  );
+
+  const personalWords = useMemo(
+    () => words.filter((w) => !w.categoryId || !packCategoryIds.has(w.categoryId)),
+    [words, packCategoryIds]
+  );
+
   const overview = useMemo(() => {
-    const total = words.length;
-    const learned = words.filter((w) => w.status === 'learned').length;
-    const learning = words.filter((w) => w.status === 'learning').length;
-    const newCount = words.filter((w) => w.status === 'new').length;
+    const total = personalWords.length;
+    const learned = personalWords.filter((w) => w.status === 'learned').length;
+    const learning = personalWords.filter((w) => w.status === 'learning').length;
+    const newCount = personalWords.filter((w) => w.status === 'new').length;
     const learnedPct = total > 0 ? Math.round((learned / total) * 100) : 0;
     return { total, learned, learning, newCount, learnedPct };
-  }, [words]);
+  }, [personalWords]);
 
   // Last 7 days study breakdown
   const weeklyData = useMemo(() => {
@@ -50,10 +61,10 @@ export const StatsView: React.FC = () => {
     const dayKeys = getLastNDaysKeys(7);
     return dayKeys.map((key) => {
       const endOfDayMs = getEndOfLocalDayMs(key);
-      const addedByDay = words.filter(
+      const addedByDay = personalWords.filter(
         (w) => new Date(w.createdAt).getTime() <= endOfDayMs
       ).length;
-      const learnedByDay = words.filter(
+      const learnedByDay = personalWords.filter(
         (w) =>
           w.status === 'learned' &&
           new Date(w.lastReviewedAt || w.updatedAt).getTime() <= endOfDayMs
@@ -65,24 +76,25 @@ export const StatsView: React.FC = () => {
         learned: learnedByDay,
       };
     });
-  }, [words]);
+  }, [personalWords]);
 
   // Top difficult words
   const difficultWords = useMemo(() => {
-    return [...words]
+    return [...personalWords]
       .filter((w) => w.hardCount + w.unknownCount > 0)
       .sort(
         (a, b) =>
           b.hardCount + b.unknownCount - (a.hardCount + a.unknownCount)
       )
       .slice(0, 5);
-  }, [words]);
+  }, [personalWords]);
 
   // Best categories by mastery %
   const categoryStats = useMemo(() => {
     return categories
+      .filter((cat) => !isPackCategory(cat))
       .map((cat) => {
-        const catWords = words.filter((w) => w.categoryId === cat.id);
+        const catWords = personalWords.filter((w) => w.categoryId === cat.id);
         const learned = catWords.filter((w) => w.status === 'learned').length;
         const pct = catWords.length > 0 ? Math.round((learned / catWords.length) * 100) : 0;
         return {
@@ -94,7 +106,7 @@ export const StatsView: React.FC = () => {
       })
       .filter((item) => item.total > 0)
       .sort((a, b) => b.pct - a.pct || b.learned - a.learned);
-  }, [categories, words]);
+  }, [categories, personalWords]);
 
   // SVG path helper for cumulative growth chart
   const growthChartPoints = useMemo(() => {

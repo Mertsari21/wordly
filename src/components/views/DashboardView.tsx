@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { useVocab } from '../../context/VocabContext';
 import { TOP_1000_WORDS } from '../../data/top1000Words';
+import { isPackCategory } from '../../data/wordPacks';
 import { formatShortTurkishDate, getLocalDateKey, isWordDueToday } from '../../utils/srs';
 import { speakEnglish } from '../../utils/speech';
 import { useActiveSpeech } from '../../hooks/useActiveSpeech';
@@ -70,9 +71,19 @@ export const DashboardView: React.FC = () => {
   } = useVocab();
   const activeSpeechText = useActiveSpeech();
 
+  const packCategoryIds = useMemo(
+    () => new Set(categories.filter(isPackCategory).map((c) => c.id)),
+    [categories]
+  );
+
+  const personalWords = useMemo(
+    () => words.filter((w) => !w.categoryId || !packCategoryIds.has(w.categoryId)),
+    [words, packCategoryIds]
+  );
+
   const stats = useMemo(() => {
-    const totalWords = words.length;
-    const learnedWords = words.filter((w) => w.status === 'learned').length;
+    const totalWords = personalWords.length;
+    const learnedWords = personalWords.filter((w) => w.status === 'learned').length;
     const unlearnedWords = totalWords - learnedWords;
 
     const todayKey = getLocalDateKey(new Date());
@@ -80,8 +91,8 @@ export const DashboardView: React.FC = () => {
       (log) => getLocalDateKey(log.studiedAt) === todayKey
     ).length;
 
-    const dueWords = words.filter((w) => isWordDueToday(w));
-    const recentWords = [...words]
+    const dueWords = personalWords.filter((w) => isWordDueToday(w));
+    const recentWords = [...personalWords]
       .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
       .slice(0, 5);
 
@@ -90,10 +101,17 @@ export const DashboardView: React.FC = () => {
         ? Math.min(100, Math.round((studiedTodayCount / profile.dailyGoal) * 100))
         : 0;
 
-    const existingLower = new Set(words.map((w) => w.english.trim().toLowerCase()));
+    const pack1000Category = categories.find((c) => c.name === '📦 1000 Kelime');
+    const pack1000WordKeys = new Set(
+      pack1000Category
+        ? words
+            .filter((w) => w.categoryId === pack1000Category.id)
+            .map((w) => w.english.trim().toLowerCase())
+        : []
+    );
     let bankAddedCount = 0;
     for (const item of TOP_1000_WORDS) {
-      if (existingLower.has(item.english.toLowerCase())) bankAddedCount += 1;
+      if (pack1000WordKeys.has(item.english.toLowerCase())) bankAddedCount += 1;
     }
 
     return {
@@ -106,22 +124,23 @@ export const DashboardView: React.FC = () => {
       goalPct,
       bankAddedCount,
     };
-  }, [words, studyLogs, profile.dailyGoal]);
+  }, [personalWords, words, categories, studyLogs, profile.dailyGoal]);
 
   const categoryCards = useMemo(() => {
     const countMap = new Map<string, number>();
-    for (const word of words) {
+    for (const word of personalWords) {
       if (word.categoryId) {
         countMap.set(word.categoryId, (countMap.get(word.categoryId) || 0) + 1);
       }
     }
     return categories
+      .filter((category) => !isPackCategory(category))
       .map((category) => ({
         ...category,
         count: countMap.get(category.id) || 0,
       }))
       .slice(0, 4);
-  }, [categories, words]);
+  }, [categories, personalWords]);
 
   const greetingText = getTurkishGreeting(profile.name);
   const subtitleText =
@@ -330,10 +349,10 @@ export const DashboardView: React.FC = () => {
           </div>
           <div className="min-w-0">
             <p className="font-display text-sm sm:text-base font-bold text-[#0F172A] truncate">
-              En Sık Kullanılan 1000 Kelime
+              Kelime Paketleri · 1000 Kelime
             </p>
             <p className="text-xs text-[#64748B] mt-0.5 tabular-nums">
-              {stats.bankAddedCount} / 1000 notlarında · Tek dokunuşla otomatik ekle
+              {stats.bankAddedCount} / 1000 indirildi · Paketlerden kelimeleri seçip indir
             </p>
           </div>
         </div>

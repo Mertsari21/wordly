@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import { useVocab } from '../../context/VocabContext';
+import { isPackCategory } from '../../data/wordPacks';
 import {
   LEARNING_STATUS_LABELS,
   PALETTE_SWATCHES,
@@ -231,34 +232,49 @@ export const CategoriesView: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isFormOpen, isSaving]);
 
+  const packCategoryIds = useMemo(
+    () => new Set(categories.filter(isPackCategory).map((c) => c.id)),
+    [categories]
+  );
+
+  const userCategories = useMemo(
+    () => categories.filter((c) => !isPackCategory(c)),
+    [categories]
+  );
+
+  const personalWords = useMemo(
+    () => words.filter((w) => !w.categoryId || !packCategoryIds.has(w.categoryId)),
+    [words, packCategoryIds]
+  );
+
   const wordCounts = useMemo(() => {
     const map = new Map<string, number>();
-    for (const w of words) {
+    for (const w of personalWords) {
       if (w.categoryId) {
         map.set(w.categoryId, (map.get(w.categoryId) || 0) + 1);
       }
     }
     return map;
-  }, [words]);
+  }, [personalWords]);
 
   const selectedCategory = useMemo(
-    () => categories.find((c) => c.id === selectedCategoryId) || null,
-    [categories, selectedCategoryId]
+    () => userCategories.find((c) => c.id === selectedCategoryId) || null,
+    [userCategories, selectedCategoryId]
   );
 
   const selectedCategoryWords = useMemo(
     () =>
       selectedCategory
-        ? words.filter((w) => w.categoryId === selectedCategory.id)
+        ? personalWords.filter((w) => w.categoryId === selectedCategory.id)
         : [],
-    [words, selectedCategory]
+    [personalWords, selectedCategory]
   );
 
   const openCreateModal = () => {
     setEditingCat(null);
     setName('');
     setDescription('');
-    setColor(PALETTE_SWATCHES[categories.length % PALETTE_SWATCHES.length]);
+    setColor(PALETTE_SWATCHES[userCategories.length % PALETTE_SWATCHES.length]);
     setFormError(null);
     setIsFormOpen(true);
   };
@@ -284,7 +300,13 @@ export const CategoriesView: React.FC = () => {
       return;
     }
 
-    const duplicate = categories.find(
+    if (cleanName.startsWith('📦')) {
+      setFormError('Kategori adı 📦 simgesi ile başlayamaz.');
+      formScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
+    const duplicate = userCategories.find(
       (c) =>
         c.id !== editingCat?.id &&
         c.name.trim().toLowerCase() === cleanName.toLowerCase()
@@ -469,7 +491,7 @@ export const CategoriesView: React.FC = () => {
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {categories.map((cat) => {
+            {userCategories.map((cat) => {
               const count = wordCounts.get(cat.id) || 0;
               return (
                 <div

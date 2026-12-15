@@ -6,17 +6,18 @@ import {
   Edit3,
   FolderKanban,
   Layers,
+  Package,
   Plus,
   RotateCcw,
   Search,
   SlidersHorizontal,
-  Sparkles,
   Square,
   Trash2,
   Volume2,
   X,
 } from 'lucide-react';
 import { useVocab } from '../../context/VocabContext';
+import { isPackCategory } from '../../data/wordPacks';
 import {
   LEARNING_STATUS_LABELS,
   WORD_TYPES,
@@ -29,21 +30,21 @@ import { speakEnglish } from '../../utils/speech';
 import { useActiveSpeech } from '../../hooks/useActiveSpeech';
 import { useOnlineStatus } from '../../hooks/useOnlineStatus';
 import { ConfirmDialog } from '../modals/ConfirmDialog';
-import { WordBank1000View } from './WordBank1000View';
+import { MyPacksSection, PacksCatalogSection } from './WordPacksView';
 
 type SortOption = 'newest' | 'az' | 'za' | 'due';
-type NotebookSection = 'words' | 'bank';
+type NotebookTab = 'notebook' | 'my-packs' | 'packs';
 type PendingBulkAssign =
   | { kind: 'category'; categoryId: string | null; label: string }
   | { kind: 'wordType'; wordType: WordType; label: string };
 const NOTEBOOK_PAGE_SIZE = 50;
 
 interface NotebookViewProps {
-  initialSection?: NotebookSection;
+  initialTab?: NotebookTab;
 }
 
 export const NotebookView: React.FC<NotebookViewProps> = ({
-  initialSection = 'words',
+  initialTab = 'notebook',
 }) => {
   const {
     words,
@@ -62,11 +63,11 @@ export const NotebookView: React.FC<NotebookViewProps> = ({
   const activeSpeechText = useActiveSpeech();
   const isOnline = useOnlineStatus();
 
-  const [activeSection, setActiveSection] = useState<NotebookSection>(initialSection);
+  const [activeTab, setActiveTab] = useState<NotebookTab>(initialTab);
 
   useEffect(() => {
-    setActiveSection(initialSection);
-  }, [initialSection]);
+    setActiveTab(initialTab);
+  }, [initialTab]);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | LearningStatus>('all');
@@ -86,15 +87,47 @@ export const NotebookView: React.FC<NotebookViewProps> = ({
     message: string;
   } | null>(null);
 
-  const categoryMap = useMemo(
-    () => new Map(categories.map((c) => [c.id, c])),
+  const packCategoryIdSet = useMemo(
+    () => new Set(categories.filter(isPackCategory).map((c) => c.id)),
     [categories]
   );
+
+  const userCategories = useMemo(
+    () => categories.filter((c) => !isPackCategory(c)),
+    [categories]
+  );
+
+  const personalWords = useMemo(
+    () => words.filter((w) => !w.categoryId || !packCategoryIdSet.has(w.categoryId)),
+    [words, packCategoryIdSet]
+  );
+
+  const downloadedPacksCount = useMemo(
+    () =>
+      categories.filter(
+        (c) => isPackCategory(c) && words.some((w) => w.categoryId === c.id)
+      ).length,
+    [categories, words]
+  );
+
+  const categoryMap = useMemo(
+    () => new Map(userCategories.map((c) => [c.id, c])),
+    [userCategories]
+  );
+
+  useEffect(() => {
+    if (
+      notebookFilterCategoryId !== 'all' &&
+      packCategoryIdSet.has(notebookFilterCategoryId)
+    ) {
+      setNotebookFilterCategoryId('all');
+    }
+  }, [notebookFilterCategoryId, packCategoryIdSet, setNotebookFilterCategoryId]);
 
   const filteredWords = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
 
-    const filtered = words.filter((word) => {
+    const filtered = personalWords.filter((word) => {
       if (statusFilter !== 'all' && word.status !== statusFilter) return false;
       if (notebookFilterCategoryId !== 'all' && word.categoryId !== notebookFilterCategoryId) {
         return false;
@@ -125,7 +158,7 @@ export const NotebookView: React.FC<NotebookViewProps> = ({
       return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
     });
   }, [
-    words,
+    personalWords,
     searchQuery,
     statusFilter,
     notebookFilterCategoryId,
@@ -152,8 +185,8 @@ export const NotebookView: React.FC<NotebookViewProps> = ({
   };
 
   const selectedWords = useMemo(
-    () => words.filter((w) => selectedIds.has(w.id)),
-    [words, selectedIds]
+    () => personalWords.filter((w) => selectedIds.has(w.id)),
+    [personalWords, selectedIds]
   );
 
   const allVisibleSelected =
@@ -229,7 +262,7 @@ export const NotebookView: React.FC<NotebookViewProps> = ({
 
   const handleConfirmBulkAssign = async () => {
     if (!pendingAssign || isBulkAssigning) return;
-    const targets = words.filter((w) => selectedIds.has(w.id));
+    const targets = personalWords.filter((w) => selectedIds.has(w.id));
     if (targets.length === 0) {
       setPendingAssign(null);
       return;
@@ -292,9 +325,9 @@ export const NotebookView: React.FC<NotebookViewProps> = ({
     }
   };
 
-  const switchToNotebookSection = () => {
-    setActiveSection('words');
-    if (activeView === 'bank') {
+  const handleSelectTab = (tab: NotebookTab) => {
+    setActiveTab(tab);
+    if (tab !== 'packs' && activeView === 'bank') {
       setActiveView('words');
     }
   };
@@ -303,45 +336,77 @@ export const NotebookView: React.FC<NotebookViewProps> = ({
     <div
       role="tablist"
       aria-label="Kelimeler bölümleri"
-      className="inline-flex w-full sm:w-auto items-center gap-1 p-1 rounded-2xl bg-white border border-[#E3ECF8] shadow-[0_1px_3px_rgba(23,67,165,0.05)]"
+      className="grid grid-cols-3 sm:inline-flex w-full sm:w-auto items-center gap-1 p-1 rounded-2xl bg-white border border-[#E3ECF8] shadow-[0_1px_3px_rgba(23,67,165,0.05)]"
     >
       <button
         type="button"
         role="tab"
-        aria-selected={activeSection === 'words'}
-        onClick={switchToNotebookSection}
-        className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-semibold transition-colors min-h-[40px] ${
-          activeSection === 'words'
+        aria-selected={activeTab === 'notebook'}
+        onClick={() => handleSelectTab('notebook')}
+        className={`inline-flex items-center justify-center gap-1.5 sm:gap-2 rounded-xl px-2 sm:px-4 py-2 text-[11px] sm:text-sm font-semibold transition-colors min-h-[40px] min-w-0 ${
+          activeTab === 'notebook'
             ? 'bg-[#EAF1FF] text-[#1446B8]'
             : 'text-[#475569] hover:text-[#0F172A] hover:bg-[#F5F8FD]'
         }`}
       >
-        <BookOpen className="w-4 h-4 shrink-0" />
-        <span>Kelime Defterim ({words.length})</span>
+        <BookOpen className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 hidden min-[400px]:inline-block" />
+        <span className="truncate">Kelime Defterim ({personalWords.length})</span>
       </button>
 
       <button
         type="button"
         role="tab"
-        aria-selected={activeSection === 'bank'}
-        onClick={() => setActiveSection('bank')}
-        className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-semibold transition-colors min-h-[40px] ${
-          activeSection === 'bank'
+        aria-selected={activeTab === 'my-packs'}
+        onClick={() => handleSelectTab('my-packs')}
+        className={`inline-flex items-center justify-center gap-1.5 sm:gap-2 rounded-xl px-2 sm:px-4 py-2 text-[11px] sm:text-sm font-semibold transition-colors min-h-[40px] min-w-0 ${
+          activeTab === 'my-packs'
             ? 'bg-[#EAF1FF] text-[#1446B8]'
             : 'text-[#475569] hover:text-[#0F172A] hover:bg-[#F5F8FD]'
         }`}
       >
-        <Sparkles className="w-4 h-4 shrink-0" />
-        <span>1000 Kelime Listesi</span>
+        <Package className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 hidden min-[400px]:inline-block" />
+        <span className="truncate">
+          Paketlerim{downloadedPacksCount > 0 ? ` (${downloadedPacksCount})` : ''}
+        </span>
+      </button>
+
+      <button
+        type="button"
+        role="tab"
+        aria-selected={activeTab === 'packs'}
+        onClick={() => handleSelectTab('packs')}
+        className={`inline-flex items-center justify-center gap-1.5 sm:gap-2 rounded-xl px-2 sm:px-4 py-2 text-[11px] sm:text-sm font-semibold transition-colors min-h-[40px] min-w-0 ${
+          activeTab === 'packs'
+            ? 'bg-[#EAF1FF] text-[#1446B8]'
+            : 'text-[#475569] hover:text-[#0F172A] hover:bg-[#F5F8FD]'
+        }`}
+      >
+        <Layers className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 hidden min-[400px]:inline-block" />
+        <span className="truncate">Paketler</span>
       </button>
     </div>
   );
 
-  if (activeSection === 'bank') {
+  if (activeTab === 'my-packs') {
     return (
       <div className="space-y-5">
         {sectionTabs}
-        <WordBank1000View onShowNotebook={switchToNotebookSection} />
+        <MyPacksSection
+          onBrowsePacks={() => handleSelectTab('packs')}
+          onOpenNotebook={() => handleSelectTab('notebook')}
+        />
+      </div>
+    );
+  }
+
+  if (activeTab === 'packs') {
+    return (
+      <div className="space-y-5">
+        {sectionTabs}
+        <PacksCatalogSection
+          onOpenMyPacks={() => handleSelectTab('my-packs')}
+          onOpenNotebook={() => handleSelectTab('notebook')}
+        />
       </div>
     );
   }
@@ -365,14 +430,14 @@ export const NotebookView: React.FC<NotebookViewProps> = ({
             Kelime Defteri
           </h1>
           <p className="text-sm text-[#475569] mt-1 tabular-nums">
-            Toplam {words.length} kelimeden {filteredWords.length} tanesi gösteriliyor.
+            Toplam {personalWords.length} kelimeden {filteredWords.length} tanesi gösteriliyor.
           </p>
         </div>
 
         <div className="flex items-center gap-2.5">
           <button
             type="button"
-            disabled={words.length === 0 || isBulkAssigning}
+            disabled={personalWords.length === 0 || isBulkAssigning}
             onClick={handleToggleSelectionMode}
             className={`inline-flex items-center justify-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-semibold transition-colors min-h-[44px] whitespace-nowrap disabled:opacity-50 ${
               isSelectionMode
@@ -447,7 +512,7 @@ export const NotebookView: React.FC<NotebookViewProps> = ({
               className="w-full rounded-xl border border-[#E3ECF8] bg-[#F5F8FD] px-3 py-2.5 text-sm text-[#0F172A] focus:outline-none focus:border-[#1D5CE5] focus:bg-white min-h-[44px]"
             >
               <option value="all">Tüm Kategoriler</option>
-              {categories.map((cat) => (
+              {userCategories.map((cat) => (
                 <option key={cat.id} value={cat.id}>
                   {cat.name}
                 </option>
@@ -887,7 +952,7 @@ export const NotebookView: React.FC<NotebookViewProps> = ({
               <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-2">
                 {pickerKind === 'category' ? (
                   <>
-                    {categories.map((cat) => (
+                    {userCategories.map((cat) => (
                       <button
                         key={cat.id}
                         type="button"
@@ -926,7 +991,7 @@ export const NotebookView: React.FC<NotebookViewProps> = ({
                     >
                       <span>Kategorisiz</span>
                     </button>
-                    {categories.length === 0 && (
+                    {userCategories.length === 0 && (
                       <p className="text-xs text-[#64748B] text-center py-2">
                         Henüz kategori oluşturulmamış.
                       </p>

@@ -6,9 +6,9 @@ import {
   FolderKanban,
   Home,
   Layers,
+  Package,
   Plus,
   Settings,
-  Sparkles,
   User,
   X,
 } from 'lucide-react';
@@ -24,7 +24,7 @@ interface AppShellProps {
 const DESKTOP_NAV: { id: AppView; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'dashboard', label: 'Ana Sayfa', icon: Home },
   { id: 'words', label: 'Kelime Defteri', icon: BookOpen },
-  { id: 'bank', label: '1000 Kelime', icon: Sparkles },
+  { id: 'bank', label: 'Paketler', icon: Package },
   { id: 'flashcards', label: 'Flashcards', icon: Layers },
   { id: 'categories', label: 'Kategoriler', icon: FolderKanban },
   { id: 'stats', label: 'İstatistikler', icon: BarChart3 },

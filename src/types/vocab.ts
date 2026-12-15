@@ -25,6 +25,7 @@ export type FlashcardMode =
   | 'all'
   | 'due'
   | 'category'
+  | 'pack'
   | 'wordType'
   | 'unlearned'
   | 'hard'

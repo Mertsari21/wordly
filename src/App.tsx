@@ -72,7 +72,7 @@ function WordlyRouter() {
     <AppShell>
       {activeView === 'dashboard' && <DashboardView />}
       {(activeView === 'words' || activeView === 'bank') && (
-        <NotebookView initialSection={activeView === 'bank' ? 'bank' : 'words'} />
+        <NotebookView initialTab={activeView === 'bank' ? 'packs' : 'notebook'} />
       )}
       {activeView === 'flashcards' && <FlashcardsView />}
       {activeView === 'categories' && <CategoriesView />}

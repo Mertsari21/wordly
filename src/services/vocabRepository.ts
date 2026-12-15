@@ -142,16 +142,46 @@ export function resetLocalWorkspace(userId: string): WorkspaceSnapshot {
 
 // ---------- Supabase Sync Helpers ----------
 
+const SUPABASE_PAGE_SIZE = 1000;
+
+async function fetchAllPaginatedRows<T>(
+  fetchPage: (from: number, to: number) => PromiseLike<{
+    data: T[] | null;
+    error: { message: string } | null;
+  }>,
+  fallbackErrorMessage: string
+): Promise<T[]> {
+  const allRows: T[] = [];
+  let from = 0;
+
+  while (true) {
+    const to = from + SUPABASE_PAGE_SIZE - 1;
+    const { data, error } = await fetchPage(from, to);
+    if (error) {
+      throw new Error(error.message || fallbackErrorMessage);
+    }
+    const pageRows = data || [];
+    allRows.push(...pageRows);
+    if (pageRows.length < SUPABASE_PAGE_SIZE) {
+      break;
+    }
+    from += SUPABASE_PAGE_SIZE;
+  }
+
+  return allRows;
+}
+
 export async function loadSupabaseWorkspace(
   userId: string,
   email: string
 ): Promise<WorkspaceSnapshot> {
-  if (!supabase) {
+  const supabaseClient = supabase;
+  if (!supabaseClient) {
     throw new Error('Supabase istemcisi yapılandırılmamış.');
   }
 
   // 1. Load or create profile
-  let { data: profileRow, error: profileReadError } = await supabase
+  let { data: profileRow, error: profileReadError } = await supabaseClient
     .from('profiles')
     .select('*')
     .eq('id', userId)
@@ -163,7 +193,7 @@ export async function loadSupabaseWorkspace(
 
   if (!profileRow) {
     const displayName = email ? email.split('@')[0] : 'Öğrenci';
-    const { data: inserted, error: profileInsertError } = await supabase
+    const { data: inserted, error: profileInsertError } = await supabaseClient
       .from('profiles')
       .upsert({
         id: userId,
@@ -188,32 +218,42 @@ export async function loadSupabaseWorkspace(
     createdAt: profileRow?.created_at || new Date().toISOString(),
   };
 
-  // 2. Fetch categories, words, study_logs
-  const [catRes, wordRes, logRes] = await Promise.all([
-    supabase
-      .from('categories')
-      .select('*')
-      .eq('user_id', userId)
-      .order('created_at', { ascending: true }),
-    supabase
-      .from('words')
-      .select('*')
-      .eq('user_id', userId)
-      .order('created_at', { ascending: false }),
-    supabase
-      .from('study_logs')
-      .select('*')
-      .eq('user_id', userId)
-      .order('studied_at', { ascending: false }),
+  // 2. Fetch all categories, words, study_logs with pagination (handles >1000 rows)
+  const [categoriesData, wordsData, logsData] = await Promise.all([
+    fetchAllPaginatedRows(
+      (from, to) =>
+        supabaseClient
+          .from('categories')
+          .select('*')
+          .eq('user_id', userId)
+          .order('created_at', { ascending: true })
+          .order('id', { ascending: true })
+          .range(from, to),
+      'Kategoriler yüklenemedi.'
+    ),
+    fetchAllPaginatedRows(
+      (from, to) =>
+        supabaseClient
+          .from('words')
+          .select('*')
+          .eq('user_id', userId)
+          .order('created_at', { ascending: false })
+          .order('id', { ascending: true })
+          .range(from, to),
+      'Kelimeler yüklenemedi.'
+    ),
+    fetchAllPaginatedRows(
+      (from, to) =>
+        supabaseClient
+          .from('study_logs')
+          .select('*')
+          .eq('user_id', userId)
+          .order('studied_at', { ascending: false })
+          .order('id', { ascending: true })
+          .range(from, to),
+      'Çalışma kayıtları yüklenemedi.'
+    ),
   ]);
-
-  if (catRes.error || wordRes.error || logRes.error) {
-    const firstErr = catRes.error || wordRes.error || logRes.error;
-    throw new Error(firstErr?.message || 'Bulut verileri yüklenemedi.');
-  }
-
-  const categoriesData = catRes.data || [];
-  const wordsData = wordRes.data || [];
 
   // First-time Supabase user (no errors, genuinely empty workspace): seed starter vocabulary once
   if (categoriesData.length === 0 && wordsData.length === 0) {
@@ -253,7 +293,7 @@ export async function loadSupabaseWorkspace(
     updatedAt: w.updated_at,
   }));
 
-  const studyLogs: StudyLog[] = (logRes.data || []).map((l) => ({
+  const studyLogs: StudyLog[] = logsData.map((l) => ({
     id: l.id,
     userId: l.user_id,
     wordId: l.word_id,
@@ -492,6 +532,26 @@ export async function persistWordDelete(
       .eq('id', wordId)
       .eq('user_id', userId);
     if (error) throw new Error(error.message);
+  }
+}
+
+export async function persistWordsBulkDelete(
+  mode: 'local' | 'supabase',
+  userId: string,
+  wordIds: string[]
+): Promise<void> {
+  if (wordIds.length === 0) return;
+  if (mode === 'supabase' && isSupabaseConfigured && supabase) {
+    const CHUNK_SIZE = 150;
+    for (let i = 0; i < wordIds.length; i += CHUNK_SIZE) {
+      const chunk = wordIds.slice(i, i + CHUNK_SIZE);
+      const { error } = await supabase
+        .from('words')
+        .delete()
+        .in('id', chunk)
+        .eq('user_id', userId);
+      if (error) throw new Error(error.message);
+    }
   }
 }
 

@@ -12,6 +12,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useVocab } from '../../context/VocabContext';
+import { getPackDisplayName, isPackCategory } from '../../data/wordPacks';
 import { WORD_TYPES, type FlashcardMode, type ReviewRating, type Word, type WordType } from '../../types/vocab';
 import {
   formatNextReviewLabel,
@@ -76,12 +77,38 @@ export const FlashcardsView: React.FC = () => {
   } = useVocab();
   const activeSpeechText = useActiveSpeech();
 
+  const packCategoryIds = useMemo(
+    () => new Set(categories.filter(isPackCategory).map((c) => c.id)),
+    [categories]
+  );
+
+  const userCategories = useMemo(
+    () => categories.filter((c) => !isPackCategory(c)),
+    [categories]
+  );
+
+  const downloadedPackCategories = useMemo(
+    () =>
+      categories.filter(
+        (c) => isPackCategory(c) && words.some((w) => w.categoryId === c.id)
+      ),
+    [categories, words]
+  );
+
+  const personalWords = useMemo(
+    () => words.filter((w) => !w.categoryId || !packCategoryIds.has(w.categoryId)),
+    [words, packCategoryIds]
+  );
+
   const [mode, setMode] = useState<FlashcardMode>('due');
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>(
-    () => categories[0]?.id || ''
+    () => userCategories[0]?.id || ''
+  );
+  const [selectedPackCategoryId, setSelectedPackCategoryId] = useState<string>(
+    () => downloadedPackCategories[0]?.id || ''
   );
   const [selectedWordType, setSelectedWordType] = useState<WordType>(
-    () => WORD_TYPES.find((wt) => words.some((w) => w.wordType === wt.value))?.value || 'Noun'
+    () => WORD_TYPES.find((wt) => personalWords.some((w) => w.wordType === wt.value))?.value || 'Noun'
   );
   const [dateFilter, setDateFilter] = useState<DateFilterOption>('all');
 
@@ -95,15 +122,32 @@ export const FlashcardsView: React.FC = () => {
   const [results, setResults] = useState<SessionResultItem[]>([]);
 
   useEffect(() => {
-    if (categories.length > 0 && !categories.some((c) => c.id === selectedCategoryId)) {
-      setSelectedCategoryId(categories[0].id);
-    } else if (categories.length === 0 && selectedCategoryId !== '') {
+    if (userCategories.length > 0 && !userCategories.some((c) => c.id === selectedCategoryId)) {
+      setSelectedCategoryId(userCategories[0].id);
+    } else if (userCategories.length === 0 && selectedCategoryId !== '') {
       setSelectedCategoryId('');
     }
-  }, [categories, selectedCategoryId]);
+  }, [userCategories, selectedCategoryId]);
+
+  useEffect(() => {
+    if (
+      downloadedPackCategories.length > 0 &&
+      !downloadedPackCategories.some((c) => c.id === selectedPackCategoryId)
+    ) {
+      setSelectedPackCategoryId(downloadedPackCategories[0].id);
+    } else if (downloadedPackCategories.length === 0 && selectedPackCategoryId !== '') {
+      setSelectedPackCategoryId('');
+    }
+  }, [downloadedPackCategories, selectedPackCategoryId]);
 
   const categoryMap = useMemo(
-    () => new Map(categories.map((c) => [c.id, c.name])),
+    () =>
+      new Map(
+        categories.map((c) => [
+          c.id,
+          isPackCategory(c) ? getPackDisplayName(c.name) : c.name,
+        ])
+      ),
     [categories]
   );
 
@@ -112,34 +156,38 @@ export const FlashcardsView: React.FC = () => {
     for (const wt of WORD_TYPES) {
       map.set(wt.value, 0);
     }
-    for (const w of words) {
+    for (const w of personalWords) {
       map.set(w.wordType, (map.get(w.wordType) || 0) + 1);
     }
     return map;
-  }, [words]);
+  }, [personalWords]);
 
   const getBaseWordsForMode = (
     targetMode: FlashcardMode,
     catId: string,
+    packCatId: string,
     wType: WordType
   ): Word[] => {
     if (targetMode === 'all' || targetMode === 'random') {
-      return [...words];
+      return [...personalWords];
     }
     if (targetMode === 'due') {
-      return words.filter((w) => isWordDueToday(w));
+      return personalWords.filter((w) => isWordDueToday(w));
     }
     if (targetMode === 'category') {
-      return words.filter((w) => w.categoryId === catId);
+      return personalWords.filter((w) => w.categoryId === catId);
+    }
+    if (targetMode === 'pack') {
+      return packCatId ? words.filter((w) => w.categoryId === packCatId) : [];
     }
     if (targetMode === 'wordType') {
-      return words.filter((w) => w.wordType === wType);
+      return personalWords.filter((w) => w.wordType === wType);
     }
     if (targetMode === 'unlearned') {
-      return words.filter((w) => w.status !== 'learned');
+      return personalWords.filter((w) => w.status !== 'learned');
     }
     if (targetMode === 'hard') {
-      return words.filter(
+      return personalWords.filter(
         (w) => w.hardCount > 0 || w.unknownCount > 0 || w.status === 'learning'
       );
     }
@@ -149,29 +197,42 @@ export const FlashcardsView: React.FC = () => {
   const buildDeckForMode = (
     targetMode: FlashcardMode,
     catId: string,
+    packCatId: string,
     wType: WordType,
     targetDateFilter: DateFilterOption = 'all'
   ): Word[] => {
-    const base = getBaseWordsForMode(targetMode, catId, wType);
+    const base = getBaseWordsForMode(targetMode, catId, packCatId, wType);
     const ref = getDateFilterReference();
     const filtered = base.filter((w) => matchesDateFilter(w, targetDateFilter, ref));
     return targetMode === 'random' ? shuffleWords(filtered) : filtered;
   };
 
-  // Handle direct launches from Dashboard / Categories
+  // Handle direct launches from Dashboard / Categories / Packs
   useEffect(() => {
     if (!flashcardLaunch) return;
     const targetMode = flashcardLaunch.mode;
-    const catId = flashcardLaunch.categoryId || categories[0]?.id || '';
+    const catId =
+      targetMode === 'category'
+        ? flashcardLaunch.categoryId || userCategories[0]?.id || ''
+        : selectedCategoryId;
+    const packCatId =
+      targetMode === 'pack'
+        ? flashcardLaunch.categoryId || downloadedPackCategories[0]?.id || ''
+        : selectedPackCategoryId;
     const wType = flashcardLaunch.wordType || selectedWordType;
 
     setMode(targetMode);
     setDateFilter('all');
-    if (flashcardLaunch.categoryId) setSelectedCategoryId(flashcardLaunch.categoryId);
+    if (targetMode === 'category' && flashcardLaunch.categoryId) {
+      setSelectedCategoryId(flashcardLaunch.categoryId);
+    }
+    if (targetMode === 'pack' && flashcardLaunch.categoryId) {
+      setSelectedPackCategoryId(flashcardLaunch.categoryId);
+    }
     if (flashcardLaunch.wordType) setSelectedWordType(flashcardLaunch.wordType);
 
     if (flashcardLaunch.autoStart) {
-      const generated = buildDeckForMode(targetMode, catId, wType, 'all');
+      const generated = buildDeckForMode(targetMode, catId, packCatId, wType, 'all');
       if (generated.length > 0) {
         setDeck(generated);
         setCurrentIndex(0);
@@ -186,7 +247,12 @@ export const FlashcardsView: React.FC = () => {
   }, [flashcardLaunch]);
 
   const dateFilterCounts = useMemo(() => {
-    const base = getBaseWordsForMode(mode, selectedCategoryId, selectedWordType);
+    const base = getBaseWordsForMode(
+      mode,
+      selectedCategoryId,
+      selectedPackCategoryId,
+      selectedWordType
+    );
     const ref = getDateFilterReference();
     const counts: Record<DateFilterOption, number> = {
       today: 0,
@@ -201,7 +267,7 @@ export const FlashcardsView: React.FC = () => {
     }
     return counts;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, selectedCategoryId, selectedWordType, words]);
+  }, [mode, selectedCategoryId, selectedPackCategoryId, selectedWordType, words]);
 
   useEffect(() => {
     if (dateFilter !== 'all' && dateFilterCounts[dateFilter] === 0) {
@@ -210,9 +276,16 @@ export const FlashcardsView: React.FC = () => {
   }, [dateFilter, dateFilterCounts]);
 
   const previewDeck = useMemo(
-    () => buildDeckForMode(mode, selectedCategoryId, selectedWordType, dateFilter),
+    () =>
+      buildDeckForMode(
+        mode,
+        selectedCategoryId,
+        selectedPackCategoryId,
+        selectedWordType,
+        dateFilter
+      ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [mode, selectedCategoryId, selectedWordType, dateFilter, words]
+    [mode, selectedCategoryId, selectedPackCategoryId, selectedWordType, dateFilter, words]
   );
 
   const startSession = (customDeck?: Word[]) => {
@@ -688,25 +761,25 @@ export const FlashcardsView: React.FC = () => {
       id: 'due',
       title: 'Bugün Tekrar Edilecekler',
       desc: 'Aralıklı tekrar zamanına göre bugün çalışman gereken kelimeler.',
-      count: words.filter((w) => isWordDueToday(w)).length,
+      count: personalWords.filter((w) => isWordDueToday(w)).length,
     },
     {
       id: 'all',
       title: 'Tüm Kelimeler',
       desc: 'Defterindeki bütün kelimeleri baştan sona tekrar et.',
-      count: words.length,
+      count: personalWords.length,
     },
     {
       id: 'unlearned',
       title: 'Öğrenilmeyen Kelimeler',
       desc: 'Yalnızca Yeni ve Öğreniliyor durumundaki kelimeler.',
-      count: words.filter((w) => w.status !== 'learned').length,
+      count: personalWords.filter((w) => w.status !== 'learned').length,
     },
     {
       id: 'hard',
       title: 'Zorlandığım Kelimeler',
       desc: 'Daha önce Zorlandım veya Bilmiyorum olarak işaretlediğin kelimeler.',
-      count: words.filter(
+      count: personalWords.filter(
         (w) => w.hardCount > 0 || w.unknownCount > 0 || w.status === 'learning'
       ).length,
     },
@@ -714,7 +787,15 @@ export const FlashcardsView: React.FC = () => {
       id: 'category',
       title: 'Belirli Bir Kategori',
       desc: 'Seçtiğin tek bir kategorideki kelimelerle odaklan.',
-      count: words.filter((w) => w.categoryId === selectedCategoryId).length,
+      count: personalWords.filter((w) => w.categoryId === selectedCategoryId).length,
+    },
+    {
+      id: 'pack',
+      title: 'İndirilen Paketler',
+      desc: 'İndirdiğin bir kelime paketindeki kelimelerle odaklanarak çalış.',
+      count: selectedPackCategoryId
+        ? words.filter((w) => w.categoryId === selectedPackCategoryId).length
+        : 0,
     },
     {
       id: 'wordType',
@@ -725,8 +806,8 @@ export const FlashcardsView: React.FC = () => {
     {
       id: 'random',
       title: 'Rastgele Karışık',
-      desc: 'Tüm kelimeleri her seferinde rastgele sırada getir.',
-      count: words.length,
+      desc: 'Defterindeki kelimeleri her seferinde rastgele sırada getir.',
+      count: personalWords.length,
     },
   ];
 
@@ -769,7 +850,7 @@ export const FlashcardsView: React.FC = () => {
         })}
       </div>
 
-      {/* Category or Word Type Selector when needed */}
+      {/* Category, Pack, or Word Type Selector when needed */}
       {mode === 'category' && (
         <div className="rounded-2xl bg-white border border-[#E3ECF8] p-4 max-w-md">
           <label htmlFor="flashcard-category-select" className="block text-xs font-semibold text-[#0F172A] mb-1.5">
@@ -781,13 +862,49 @@ export const FlashcardsView: React.FC = () => {
             onChange={(e) => setSelectedCategoryId(e.target.value)}
             className="w-full rounded-xl border border-[#E3ECF8] bg-[#F5F8FD] px-3 py-2.5 text-sm text-[#0F172A] focus:outline-none focus:border-[#1D5CE5] min-h-[44px]"
           >
-            {categories.length === 0 && <option value="">Kategori bulunamadı</option>}
-            {categories.map((c) => (
+            {userCategories.length === 0 && <option value="">Kategori bulunamadı</option>}
+            {userCategories.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
               </option>
             ))}
           </select>
+        </div>
+      )}
+
+      {mode === 'pack' && (
+        <div className="rounded-2xl bg-white border border-[#E3ECF8] p-4 max-w-md space-y-2.5">
+          <label htmlFor="flashcard-pack-select" className="block text-xs font-semibold text-[#0F172A]">
+            Paket Seç
+          </label>
+          {downloadedPackCategories.length > 0 ? (
+            <select
+              id="flashcard-pack-select"
+              value={selectedPackCategoryId}
+              onChange={(e) => setSelectedPackCategoryId(e.target.value)}
+              className="w-full rounded-xl border border-[#E3ECF8] bg-[#F5F8FD] px-3 py-2.5 text-sm text-[#0F172A] focus:outline-none focus:border-[#1D5CE5] min-h-[44px]"
+            >
+              {downloadedPackCategories.map((c) => {
+                const count = words.filter((w) => w.categoryId === c.id).length;
+                return (
+                  <option key={c.id} value={c.id}>
+                    {getPackDisplayName(c.name)} ({count} kelime)
+                  </option>
+                );
+              })}
+            </select>
+          ) : (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs text-[#475569]">
+              <span>Henüz indirilmiş bir kelime paketin yok.</span>
+              <button
+                type="button"
+                onClick={() => setActiveView('bank')}
+                className="font-semibold text-[#1D5CE5] hover:underline text-left sm:text-right shrink-0"
+              >
+                Paketlere Git →
+              </button>
+            </div>
+          )}
         </div>
       )}
 

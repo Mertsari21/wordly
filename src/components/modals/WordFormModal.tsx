@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { useVocab } from '../../context/VocabContext';
+import { isPackCategory } from '../../data/wordPacks';
 import { WORD_TYPES, type WordType } from '../../types/vocab';
 import { fetchWordType } from '../../utils/wordType';
 
@@ -278,9 +279,13 @@ export const WordFormModal: React.FC = () => {
       return;
     }
 
+    const packCategoryIds = new Set(
+      categories.filter(isPackCategory).map((c) => c.id)
+    );
     const duplicate = words.find(
       (w) =>
         w.id !== editingWord?.id &&
+        (!w.categoryId || !packCategoryIds.has(w.categoryId)) &&
         w.english.trim().toLowerCase() === cleanEnglish.toLowerCase()
     );
     if (duplicate) {
@@ -457,11 +462,13 @@ export const WordFormModal: React.FC = () => {
                 className="w-full rounded-xl border border-[#E3ECF8] bg-[#F5F8FD] px-3 py-2.5 text-sm text-[#0F172A] focus:outline-none focus:border-[#1D5CE5] focus:bg-white transition-colors min-h-[44px]"
               >
                 <option value="">Kategorisiz</option>
-                {categories.map((cat) => (
-                  <option key={cat.id} value={cat.id}>
-                    {cat.name}
-                  </option>
-                ))}
+                {categories
+                  .filter((cat) => !isPackCategory(cat))
+                  .map((cat) => (
+                    <option key={cat.id} value={cat.id}>
+                      {cat.name}
+                    </option>
+                  ))}
               </select>
             </div>
           </div>
