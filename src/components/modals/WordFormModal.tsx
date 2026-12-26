@@ -1,9 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { X } from 'lucide-react';
+import { AlertTriangle, BookOpen, Loader2, X } from 'lucide-react';
 import { useVocab } from '../../context/VocabContext';
 import { isPackCategory } from '../../data/wordPacks';
 import { WORD_TYPES, type WordType } from '../../types/vocab';
+import {
+  fetchSimpleExampleSentence,
+  fetchTurkishTranslation,
+} from '../../utils/exampleSentence';
 import { fetchWordType } from '../../utils/wordType';
 
 export const WordFormModal: React.FC = () => {
@@ -29,19 +33,53 @@ export const WordFormModal: React.FC = () => {
   const [note, setNote] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [isFetchingExample, setIsFetchingExample] = useState(false);
+  const [pendingExampleEn, setPendingExampleEn] = useState<string | null>(null);
+  const [exampleFeedback, setExampleFeedback] = useState<{
+    kind: 'warning' | 'error' | 'info';
+    message: string;
+  } | null>(null);
+  const [showExampleTrWarning, setShowExampleTrWarning] = useState(false);
+  const [isTranslatingExample, setIsTranslatingExample] = useState(false);
+  const [pendingExampleTr, setPendingExampleTr] = useState<string | null>(null);
+  const [trFeedback, setTrFeedback] = useState<{
+    kind: 'warning' | 'error';
+    message: string;
+  } | null>(null);
 
   const overlayRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const formScrollRef = useRef<HTMLDivElement>(null);
   const englishInputRef = useRef<HTMLInputElement>(null);
+  const exampleAbortRef = useRef<AbortController | null>(null);
+  const translateAbortRef = useRef<AbortController | null>(null);
+  const exampleTrRef = useRef(exampleTr);
+  exampleTrRef.current = exampleTr;
   const [mobileLayout, setMobileLayout] = useState<{
     dialogHeight: number | null;
     isKeyboardOpen: boolean;
   }>({ dialogHeight: null, isKeyboardOpen: false });
 
   useEffect(() => {
-    if (!isWordModalOpen) return;
+    if (!isWordModalOpen) {
+      exampleAbortRef.current?.abort();
+      exampleAbortRef.current = null;
+      translateAbortRef.current?.abort();
+      translateAbortRef.current = null;
+      return;
+    }
+    exampleAbortRef.current?.abort();
+    exampleAbortRef.current = null;
+    translateAbortRef.current?.abort();
+    translateAbortRef.current = null;
     setError(null);
+    setIsFetchingExample(false);
+    setPendingExampleEn(null);
+    setExampleFeedback(null);
+    setShowExampleTrWarning(false);
+    setIsTranslatingExample(false);
+    setPendingExampleTr(null);
+    setTrFeedback(null);
     setIsTypeLocked(Boolean(editingWord));
 
     if (editingWord) {
@@ -71,7 +109,13 @@ export const WordFormModal: React.FC = () => {
       }
     });
 
-    return () => cancelAnimationFrame(frameId);
+    return () => {
+      cancelAnimationFrame(frameId);
+      exampleAbortRef.current?.abort();
+      exampleAbortRef.current = null;
+      translateAbortRef.current?.abort();
+      translateAbortRef.current = null;
+    };
   }, [isWordModalOpen, editingWord, wordModalPrefill]);
 
   // Yazma bittikten kısa süre sonra kelime türünü otomatik doldur
@@ -261,6 +305,175 @@ export const WordFormModal: React.FC = () => {
 
   if (!isWordModalOpen || typeof document === 'undefined') return null;
 
+  const translateExampleSentence = async (sentence: string) => {
+    translateAbortRef.current?.abort();
+    const controller = new AbortController();
+    translateAbortRef.current = controller;
+
+    setIsTranslatingExample(true);
+    setPendingExampleTr(null);
+    setTrFeedback(null);
+
+    try {
+      const result = await fetchTurkishTranslation(sentence, controller.signal);
+      if (controller.signal.aborted) return;
+
+      if (result.status === 'quota_exceeded') {
+        setTrFeedback({
+          kind: 'warning',
+          message:
+            'Günlük ücretsiz çeviri sınırı doldu. İngilizce cümle korundu, çeviriyi elle ekleyebilirsin.',
+        });
+        return;
+      }
+
+      if (result.status === 'error') {
+        setTrFeedback({
+          kind: 'error',
+          message:
+            'Türkçe çeviri getirilemedi. İngilizce cümle korundu, çeviriyi elle ekleyebilirsin.',
+        });
+        return;
+      }
+
+      const currentExTr = exampleTrRef.current.trim();
+      if (currentExTr) {
+        if (currentExTr.toLowerCase() === result.text.toLowerCase()) {
+          setShowExampleTrWarning(false);
+        } else {
+          setPendingExampleTr(result.text);
+        }
+        return;
+      }
+
+      setExampleTr(result.text);
+      setShowExampleTrWarning(false);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      setTrFeedback({
+        kind: 'error',
+        message:
+          'Türkçe çeviri getirilemedi. İngilizce cümle korundu, çeviriyi elle ekleyebilirsin.',
+      });
+    } finally {
+      if (translateAbortRef.current === controller) {
+        translateAbortRef.current = null;
+        setIsTranslatingExample(false);
+      }
+    }
+  };
+
+  const handleFetchExample = async () => {
+    const cleanEnglish = english.trim();
+    if (!cleanEnglish || isFetchingExample || isSaving) return;
+
+    exampleAbortRef.current?.abort();
+    translateAbortRef.current?.abort();
+    translateAbortRef.current = null;
+    setIsTranslatingExample(false);
+
+    const controller = new AbortController();
+    exampleAbortRef.current = controller;
+
+    setIsFetchingExample(true);
+    setPendingExampleEn(null);
+    setPendingExampleTr(null);
+    setExampleFeedback(null);
+    setTrFeedback(null);
+
+    let sentenceToTranslate: string | null = null;
+    try {
+      const result = await fetchSimpleExampleSentence(
+        cleanEnglish,
+        wordType,
+        controller.signal
+      );
+      if (controller.signal.aborted) return;
+
+      if (result.status === 'network_error') {
+        setExampleFeedback({
+          kind: 'error',
+          message: 'Bağlantı kurulamadı. İnternet bağlantını kontrol edip tekrar dene.',
+        });
+        return;
+      }
+
+      if (result.status === 'not_found') {
+        setExampleFeedback({
+          kind: 'warning',
+          message: 'Kolay cümle bulunamadı.',
+        });
+        return;
+      }
+
+      const currentExEn = exampleEn.trim();
+      if (currentExEn) {
+        if (currentExEn.toLowerCase() === result.sentence.toLowerCase()) {
+          if (!exampleTrRef.current.trim()) {
+            sentenceToTranslate = currentExEn;
+          } else {
+            setExampleFeedback({
+              kind: 'info',
+              message: 'Uygun cümle zaten bu alanda yazılı.',
+            });
+          }
+        } else {
+          setPendingExampleEn(result.sentence);
+        }
+        return;
+      }
+
+      setExampleEn(result.sentence);
+      if (exampleTrRef.current.trim()) {
+        setShowExampleTrWarning(true);
+      }
+      sentenceToTranslate = result.sentence;
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      setExampleFeedback({
+        kind: 'error',
+        message: 'Bağlantı kurulamadı. İnternet bağlantını kontrol edip tekrar dene.',
+      });
+    } finally {
+      if (exampleAbortRef.current === controller) {
+        exampleAbortRef.current = null;
+        setIsFetchingExample(false);
+      }
+    }
+
+    if (sentenceToTranslate) {
+      await translateExampleSentence(sentenceToTranslate);
+    }
+  };
+
+  const handleConfirmOverwriteExample = () => {
+    if (!pendingExampleEn) return;
+    const nextSentence = pendingExampleEn;
+    setExampleEn(nextSentence);
+    setPendingExampleEn(null);
+    setExampleFeedback(null);
+    if (exampleTrRef.current.trim()) {
+      setShowExampleTrWarning(true);
+    }
+    void translateExampleSentence(nextSentence);
+  };
+
+  const handleCancelOverwriteExample = () => {
+    setPendingExampleEn(null);
+  };
+
+  const handleConfirmOverwriteTr = () => {
+    if (!pendingExampleTr) return;
+    setExampleTr(pendingExampleTr);
+    setPendingExampleTr(null);
+    setTrFeedback(null);
+    setShowExampleTrWarning(false);
+  };
+
+  const handleCancelOverwriteTr = () => {
+    setPendingExampleTr(null);
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSaving) return;
@@ -403,6 +616,20 @@ export const WordFormModal: React.FC = () => {
                   onChange={(e) => {
                     setEnglish(e.target.value);
                     if (error) setError(null);
+                    if (pendingExampleEn) setPendingExampleEn(null);
+                    if (pendingExampleTr) setPendingExampleTr(null);
+                    if (exampleFeedback) setExampleFeedback(null);
+                    if (trFeedback) setTrFeedback(null);
+                    if (exampleAbortRef.current) {
+                      exampleAbortRef.current.abort();
+                      exampleAbortRef.current = null;
+                      setIsFetchingExample(false);
+                    }
+                    if (translateAbortRef.current) {
+                      translateAbortRef.current.abort();
+                      translateAbortRef.current = null;
+                      setIsTranslatingExample(false);
+                    }
                   }}
                 placeholder="Örn: Resilient"
                 className="w-full rounded-xl border border-[#E3ECF8] bg-[#F5F8FD] px-3.5 py-2.5 text-sm text-[#0F172A] placeholder:text-[#64748B] focus:outline-none focus:border-[#1D5CE5] focus:bg-white transition-colors min-h-[44px]"
@@ -476,33 +703,191 @@ export const WordFormModal: React.FC = () => {
           {/* Example Sentences */}
           <div className="space-y-3">
             <div>
-              <label htmlFor="word-ex-en" className="block text-xs font-semibold text-[#0F172A] mb-1.5">
-                Örnek İngilizce Cümle
-              </label>
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <label htmlFor="word-ex-en" className="block text-xs font-semibold text-[#0F172A]">
+                  Örnek İngilizce Cümle
+                </label>
+                <button
+                  type="button"
+                  disabled={isFetchingExample || isTranslatingExample || isSaving || !english.trim()}
+                  onClick={() => void handleFetchExample()}
+                  title={!english.trim() ? 'Önce İngilizce kelimeyi girin' : 'Sözlükten kısa örnek cümle getir'}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#D4E2FB] bg-[#EAF1FF] px-2.5 py-1 text-xs font-semibold text-[#1446B8] hover:bg-[#DCE7FD] disabled:opacity-50 disabled:cursor-not-allowed transition-colors min-h-[30px] shrink-0"
+                >
+                  {isFetchingExample || isTranslatingExample ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  ) : (
+                    <BookOpen className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span>
+                    {isFetchingExample
+                      ? 'Aranıyor...'
+                      : isTranslatingExample
+                        ? 'Çevriliyor...'
+                        : 'Örnek cümle getir'}
+                  </span>
+                </button>
+              </div>
               <textarea
                 id="word-ex-en"
                 rows={2}
                 maxLength={400}
                 value={exampleEn}
-                onChange={(e) => setExampleEn(e.target.value)}
+                onChange={(e) => {
+                  const nextVal = e.target.value;
+                  setExampleEn(nextVal);
+                  if (pendingExampleEn) setPendingExampleEn(null);
+                  if (pendingExampleTr) setPendingExampleTr(null);
+                  if (exampleFeedback) setExampleFeedback(null);
+                  if (trFeedback) setTrFeedback(null);
+                  if (translateAbortRef.current) {
+                    translateAbortRef.current.abort();
+                    translateAbortRef.current = null;
+                    setIsTranslatingExample(false);
+                  }
+                }}
                 placeholder="Örn: She stayed resilient through every challenge."
                 className="w-full rounded-xl border border-[#E3ECF8] bg-[#F5F8FD] px-3.5 py-2.5 text-sm text-[#0F172A] placeholder:text-[#64748B] focus:outline-none focus:border-[#1D5CE5] focus:bg-white transition-colors resize-none"
               />
+
+              {exampleFeedback && (
+                <div
+                  role="status"
+                  className={`mt-2 rounded-xl border px-3 py-2 text-xs font-medium ${
+                    exampleFeedback.kind === 'error'
+                      ? 'border-[#FECDD3] bg-[#FFF1F2] text-[#BE123C]'
+                      : exampleFeedback.kind === 'warning'
+                        ? 'border-[#FDE68A] bg-[#FFFBEB] text-[#B45309]'
+                        : 'border-[#D4E2FB] bg-[#EAF1FF] text-[#1446B8]'
+                  }`}
+                >
+                  {exampleFeedback.message}
+                </div>
+              )}
+
+              {pendingExampleEn && (
+                <div
+                  role="region"
+                  aria-label="Örnek cümle üzerine yazma onayı"
+                  className="mt-2 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] p-3 space-y-2.5"
+                >
+                  <div className="space-y-1">
+                    <p className="text-xs font-semibold text-[#92400E]">
+                      Mevcut örnek cümle değiştirilsin mi?
+                    </p>
+                    <p className="text-xs text-[#78350F] italic break-words [overflow-wrap:anywhere]">
+                      &ldquo;{pendingExampleEn}&rdquo;
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleConfirmOverwriteExample}
+                      className="rounded-lg bg-[#1D5CE5] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1446B8] transition-colors min-h-[34px]"
+                    >
+                      Üzerine Yaz
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCancelOverwriteExample}
+                      className="rounded-lg border border-[#E3ECF8] bg-white px-3 py-1.5 text-xs font-medium text-[#475569] hover:text-[#0F172A] hover:bg-[#F5F8FD] transition-colors min-h-[34px]"
+                    >
+                      Vazgeç
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
 
             <div>
-              <label htmlFor="word-ex-tr" className="block text-xs font-semibold text-[#0F172A] mb-1.5">
-                Örnek Cümlenin Türkçe Çevirisi
-              </label>
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <label htmlFor="word-ex-tr" className="block text-xs font-semibold text-[#0F172A]">
+                  Örnek Cümlenin Türkçe Çevirisi
+                </label>
+                {isTranslatingExample && (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#1446B8]">
+                    <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                    <span>Çeviri getiriliyor...</span>
+                  </span>
+                )}
+              </div>
               <textarea
                 id="word-ex-tr"
                 rows={2}
                 maxLength={400}
                 value={exampleTr}
-                onChange={(e) => setExampleTr(e.target.value)}
+                onChange={(e) => {
+                  setExampleTr(e.target.value);
+                  if (showExampleTrWarning) setShowExampleTrWarning(false);
+                  if (pendingExampleTr) setPendingExampleTr(null);
+                  if (trFeedback) setTrFeedback(null);
+                  if (translateAbortRef.current) {
+                    translateAbortRef.current.abort();
+                    translateAbortRef.current = null;
+                    setIsTranslatingExample(false);
+                  }
+                }}
                 placeholder="Örn: Her zorluğun üstesinden gelirken dirençli kaldı."
                 className="w-full rounded-xl border border-[#E3ECF8] bg-[#F5F8FD] px-3.5 py-2.5 text-sm text-[#0F172A] placeholder:text-[#64748B] focus:outline-none focus:border-[#1D5CE5] focus:bg-white transition-colors resize-none"
               />
+
+              {trFeedback && (
+                <div
+                  role="status"
+                  className={`mt-2 rounded-xl border px-3 py-2 text-xs font-medium ${
+                    trFeedback.kind === 'error'
+                      ? 'border-[#FECDD3] bg-[#FFF1F2] text-[#BE123C]'
+                      : 'border-[#FDE68A] bg-[#FFFBEB] text-[#B45309]'
+                  }`}
+                >
+                  {trFeedback.message}
+                </div>
+              )}
+
+              {pendingExampleTr && (
+                <div
+                  role="region"
+                  aria-label="Türkçe çeviri üzerine yazma onayı"
+                  className="mt-2 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] p-3 space-y-2.5"
+                >
+                  <div className="space-y-1">
+                    <p className="text-xs font-semibold text-[#92400E]">
+                      Mevcut Türkçe çeviri değiştirilsin mi?
+                    </p>
+                    <p className="text-xs text-[#78350F] italic break-words [overflow-wrap:anywhere]">
+                      &ldquo;{pendingExampleTr}&rdquo;
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleConfirmOverwriteTr}
+                      className="rounded-lg bg-[#1D5CE5] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1446B8] transition-colors min-h-[34px]"
+                    >
+                      Üzerine Yaz
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCancelOverwriteTr}
+                      className="rounded-lg border border-[#E3ECF8] bg-white px-3 py-1.5 text-xs font-medium text-[#475569] hover:text-[#0F172A] hover:bg-[#F5F8FD] transition-colors min-h-[34px]"
+                    >
+                      Vazgeç
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {showExampleTrWarning && !pendingExampleTr && exampleTr.trim() && (
+                <div
+                  role="alert"
+                  className="mt-2 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2 flex items-start gap-2 text-xs text-[#92400E]"
+                >
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                  <span>
+                    İngilizce örnek cümle değiştirildi; mevcut Türkçe çeviri artık bu cümleye uymayabilir. Lütfen kontrol et veya güncelle.
+                  </span>
+                </div>
+              )}
             </div>
 
             <div>
